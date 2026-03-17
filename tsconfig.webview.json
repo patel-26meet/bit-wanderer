@@ -9,5 +9,5 @@
     "forceConsistentCasingInFileNames": true,
     "noEmit": true
   },
-  "include": ["src/webview/**/*.ts", "src/messages.ts"]
+  "include": ["src/webview/**/*.ts", "src/overlay/overlayRenderer.ts", "src/messages.ts"]
 }

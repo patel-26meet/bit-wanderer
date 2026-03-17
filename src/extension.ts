@@ -1,32 +1,28 @@
 import * as vscode from 'vscode';
-import { WandererPanel } from './panels/WandererPanel';
+import { OverlayManager } from './overlay/OverlayManager';
 import { CharacterSize } from './messages';
 
 export function activate(context: vscode.ExtensionContext) {
-  // Auto-open panel on activation
-  WandererPanel.createOrShow(context.extensionUri);
+  const overlay = new OverlayManager(context.extensionUri);
+  overlay.create();
 
-  // Register toggle command
-  const toggleCmd = vscode.commands.registerCommand('bitwanderer.toggle', () => {
-    if (WandererPanel.currentPanel) {
-      WandererPanel.currentPanel.dispose();
-    } else {
-      WandererPanel.createOrShow(context.extensionUri);
-    }
-  });
-  context.subscriptions.push(toggleCmd);
+  context.subscriptions.push(
+    vscode.commands.registerCommand('bitwanderer.toggle', () => {
+      overlay.toggle();
+    })
+  );
 
-  // Listen for configuration changes and forward to webview
-  const configListener = vscode.workspace.onDidChangeConfiguration((e) => {
-    if (e.affectsConfiguration('bitwanderer.characterSize')) {
-      const config = vscode.workspace.getConfiguration('bitwanderer');
-      const size = config.get<CharacterSize>('characterSize', 'medium');
-      if (WandererPanel.currentPanel) {
-        WandererPanel.currentPanel.postMessage({ type: 'updateSettings', characterSize: size });
+  context.subscriptions.push(
+    vscode.workspace.onDidChangeConfiguration((e) => {
+      if (e.affectsConfiguration('bitwanderer.characterSize')) {
+        const config = vscode.workspace.getConfiguration('bitwanderer');
+        const size = config.get<CharacterSize>('characterSize', 'medium');
+        overlay.postMessage({ type: 'updateSettings', characterSize: size });
       }
-    }
-  });
-  context.subscriptions.push(configListener);
+    })
+  );
+
+  context.subscriptions.push({ dispose: () => overlay.dispose() });
 }
 
 export function deactivate() {}
