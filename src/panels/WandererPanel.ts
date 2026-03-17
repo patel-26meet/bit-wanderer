@@ -113,6 +113,9 @@ export class WandererPanel {
     const webviewCssUri = webview.asWebviewUri(
       vscode.Uri.joinPath(this._extensionUri, 'media', 'webview.css')
     );
+    const spriteUri = webview.asWebviewUri(
+      vscode.Uri.joinPath(this._extensionUri, 'media', 'sprite.png')
+    );
 
     // Generate a nonce for CSP
     const nonce = this._generateNonce();
@@ -127,7 +130,7 @@ export class WandererPanel {
   <title>BitWanderer</title>
 </head>
 <body>
-  <canvas id="wanderer-canvas"></canvas>
+  <canvas id="wanderer-canvas" data-sprite-uri="${spriteUri}"></canvas>
   <script nonce="${nonce}" src="${webviewJsUri}"></script>
 </body>
 </html>`;

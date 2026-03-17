@@ -1,4 +1,5 @@
-import { HostToWebviewMessage, WebviewToHostMessage, CHARACTER_SIZES } from '../messages';
+import { HostToWebviewMessage, WebviewToHostMessage } from '../messages';
+import { Animator } from './Animator';
 
 // VSCode webview global — injected by the VSCode webview runtime
 declare function acquireVsCodeApi(): {
@@ -16,28 +17,46 @@ function postToHost(msg: WebviewToHostMessage): void {
 const canvas = document.getElementById('wanderer-canvas') as HTMLCanvasElement;
 const ctx = canvas.getContext('2d')!;
 
-// Handle HiDPI
+// Read sprite sheet URI from data attribute set by the extension host
+const spriteUri = canvas.dataset.spriteUri ?? '';
+
+// Create animator with canvas and sprite sheet URI
+const animator = new Animator(canvas, ctx, spriteUri);
+
+// Handle HiDPI and notify animator of new bounds
 function resizeCanvas(): void {
   const dpr = window.devicePixelRatio || 1;
   const rect = canvas.getBoundingClientRect();
   canvas.width = rect.width * dpr;
   canvas.height = rect.height * dpr;
   ctx.scale(dpr, dpr);
+  animator.onResize();
 }
 
 resizeCanvas();
 window.addEventListener('resize', resizeCanvas);
 
-// Placeholder render -- draw a simple colored background to prove canvas works
-ctx.fillStyle = '#1e1e1e';
-ctx.fillRect(0, 0, canvas.width, canvas.height);
+// Start the animation loop
+animator.start();
 
-// Signal ready
-postToHost({ type: 'ready' });
-
-// Listen for messages
+// Listen for messages from extension host
 window.addEventListener('message', (event) => {
   const msg = event.data as HostToWebviewMessage;
-  // Message handling will be expanded in Plan 02
-  console.log('[BitWanderer] Received:', msg.type);
+  switch (msg.type) {
+    case 'addCharacter':
+      animator.addCharacter(msg.id, msg.x, msg.y);
+      break;
+    case 'removeCharacter':
+      animator.removeCharacter(msg.id);
+      break;
+    case 'updateSettings':
+      animator.setCharacterSize(msg.characterSize);
+      break;
+    case 'setEnabled':
+      animator.setEnabled(msg.enabled);
+      break;
+  }
 });
+
+// Signal ready to host after setup
+postToHost({ type: 'ready' });
