@@ -1,0 +1,9 @@
+.vscode/**
+src/**
+node_modules/**
+.planning/**
+.claude/**
+*.ts
+tsconfig*.json
+esbuild.js
+.gitignore
