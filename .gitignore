@@ -1,2 +1,9 @@
 # GSD planning docs (local only)
 .planning/
+
+# Build output
+dist/
+out/
+
+# Dependencies
+node_modules/
