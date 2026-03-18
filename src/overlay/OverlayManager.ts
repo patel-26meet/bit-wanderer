@@ -65,8 +65,8 @@ export class OverlayManager {
   }
 
   private _seedCharacters(): void {
-    this.postMessage({ type: 'addCharacter', id: 'demo-1', x: 100, y: 100 });
-    this.postMessage({ type: 'addCharacter', id: 'demo-2', x: 250, y: 150 });
+    this.postMessage({ type: 'addCharacter', id: 'demo-1', x: 100, y: 100, label: '1' });
+    this.postMessage({ type: 'addCharacter', id: 'demo-2', x: 250, y: 150, label: '2' });
     const config = vscode.workspace.getConfiguration('bitwanderer');
     const size = config.get<CharacterSize>('characterSize', 'medium');
     this.postMessage({ type: 'updateSettings', characterSize: size });
