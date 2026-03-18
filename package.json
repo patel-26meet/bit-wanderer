@@ -33,6 +33,17 @@
             "large"
           ],
           "description": "Size of the wandering characters"
+        },
+        "bitwanderer.characterLabel": {
+          "type": "string",
+          "default": "number",
+          "enum": ["number", "workspace", "chatTitle"],
+          "enumDescriptions": [
+            "Sequential number (1, 2, 3...)",
+            "Workspace folder name",
+            "Claude Code tab title — may always display 'Claude Code' if CC does not update its panel title"
+          ],
+          "description": "Label displayed on each character to identify its chat session"
         }
       }
     }
