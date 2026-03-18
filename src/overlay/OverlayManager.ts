@@ -2,15 +2,17 @@ import * as vscode from 'vscode';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as cp from 'child_process';
-import { HostToWebviewMessage, CharacterSize } from '../messages';
+import { HostToWebviewMessage, CharacterSize, OverlayToHostMessage } from '../messages';
 
 export class OverlayManager {
   private _child: cp.ChildProcess | undefined;
   private readonly _extensionPath: string;
   private _visible = true;
+  private _onClickCharacter: ((id: string) => void) | undefined;
 
-  constructor(extensionUri: vscode.Uri) {
+  constructor(extensionUri: vscode.Uri, onClickCharacter?: (id: string) => void) {
     this._extensionPath = extensionUri.fsPath;
+    this._onClickCharacter = onClickCharacter;
   }
 
   public create(): void {
@@ -51,8 +53,24 @@ export class OverlayManager {
       this._child = undefined;
     });
 
-    // Give the overlay window a moment to load, then seed characters
-    setTimeout(() => this._seedCharacters(), 1500);
+    // Listen for JSON-line messages from the overlay process stdout
+    // (e.g. characterClicked events forwarded from the renderer via ipcMain)
+    let stdoutBuf = '';
+    this._child.stdout?.on('data', (chunk: Buffer) => {
+      stdoutBuf += chunk.toString();
+      const lines = stdoutBuf.split('\n');
+      stdoutBuf = lines.pop() ?? '';
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        try {
+          const msg = JSON.parse(trimmed) as OverlayToHostMessage;
+          if (msg.type === 'characterClicked') {
+            this._onClickCharacter?.(msg.id);
+          }
+        } catch { /* ignore malformed */ }
+      }
+    });
   }
 
   public toggle(): void {
@@ -64,12 +82,12 @@ export class OverlayManager {
     this._send(msg);
   }
 
-  private _seedCharacters(): void {
-    this.postMessage({ type: 'addCharacter', id: 'demo-1', x: 100, y: 100, label: '1' });
-    this.postMessage({ type: 'addCharacter', id: 'demo-2', x: 250, y: 150, label: '2' });
-    const config = vscode.workspace.getConfiguration('bitwanderer');
-    const size = config.get<CharacterSize>('characterSize', 'medium');
-    this.postMessage({ type: 'updateSettings', characterSize: size });
+  public addSessionCharacter(id: string, x: number, y: number, label: string): void {
+    this._send({ type: 'addCharacter', id, x, y, label });
+  }
+
+  public removeSessionCharacter(id: string): void {
+    this._send({ type: 'removeCharacter', id });
   }
 
   private _send(msg: HostToWebviewMessage): void {
