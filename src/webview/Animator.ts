@@ -6,6 +6,7 @@ export class Animator {
   private _ctx: CanvasRenderingContext2D;
   private _characters: Map<string, Character> = new Map();
   private _exitingCharacters: Map<string, Character> = new Map();
+  private _bubbles: Map<string, { message: string; quip: string; attempt: number }> = new Map();
   private _spriteSheet: HTMLImageElement;
   private _spriteLoaded = false;
   private _lastTimestamp = 0;
@@ -66,6 +67,7 @@ export class Animator {
   }
 
   public removeCharacter(id: string): void {
+    this._bubbles.delete(id);
     const char = this._characters.get(id);
     if (!char) return;
     // Move from active to exiting map to prevent re-spawn collision
@@ -76,6 +78,40 @@ export class Animator {
       this._logicalWidth,
       this._logicalHeight
     );
+  }
+
+  public showThoughtBubble(id: string, message: string, quip: string, attempt: number): void {
+    this._bubbles.set(id, { message, quip, attempt });
+  }
+
+  public hideThoughtBubble(id: string): void {
+    this._bubbles.delete(id);
+  }
+
+  public hitTestBubble(x: number, y: number): string | null {
+    for (const [id] of this._bubbles) {
+      const char = this._characters.get(id);
+      if (!char) continue;
+      const bounds = this._getBubbleBounds(char);
+      if (x >= bounds.x && x <= bounds.x + bounds.w && y >= bounds.y && y <= bounds.y + bounds.h) {
+        return id;
+      }
+    }
+    return null;
+  }
+
+  private _getBubbleBounds(char: Character): { x: number; y: number; w: number; h: number } {
+    const hb = char.getHitBox();
+    const cx = hb.x + hb.w / 2;
+    const bubbleW = 240;
+    const bubbleH = 52;
+    const bubbleX = cx - bubbleW / 2;
+    const bubbleY = hb.y - bubbleH - 16;
+    return { x: bubbleX, y: bubbleY, w: bubbleW, h: bubbleH };
+  }
+
+  public get bubbles(): Map<string, { message: string; quip: string; attempt: number }> {
+    return this._bubbles;
   }
 
   public hitTest(x: number, y: number): string | null {
@@ -161,6 +197,88 @@ export class Animator {
     for (const char of this._exitingCharacters.values()) {
       char.render(this._ctx, this._spriteSheet);
     }
+
+    // Render thought bubbles above characters
+    for (const [id, bubble] of this._bubbles) {
+      const char = this._characters.get(id);
+      if (!char) continue;
+      const hb = char.getHitBox();
+      const cx = hb.x + hb.w / 2;
+      const charTopY = hb.y;
+      this._drawThoughtBubble(this._ctx, cx, charTopY, bubble.message, bubble.quip);
+    }
+  }
+
+  private _drawThoughtBubble(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    charTopY: number,
+    text: string,
+    quip: string
+  ): void {
+    ctx.save();
+    const padding = 12;
+    const lineGap = 4;
+
+    // Measure text to determine bubble width
+    ctx.font = '12px system-ui, sans-serif';
+    const textW = ctx.measureText(text).width;
+    ctx.font = 'italic 11px system-ui, sans-serif';
+    const quipW = ctx.measureText(quip).width;
+    const contentW = Math.min(Math.max(textW, quipW), 220); // max 220px content
+    const bubbleW = contentW + padding * 2;
+    const bubbleH = 36 + lineGap + padding; // two lines + gap + padding
+    const bubbleX = cx - bubbleW / 2;
+    const bubbleY = charTopY - bubbleH - 16; // 16px above sprite top
+
+    // Shadow
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.12)';
+    ctx.shadowBlur = 8;
+    ctx.shadowOffsetY = 2;
+
+    // Bubble body — rounded rect with white fill
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
+    ctx.beginPath();
+    ctx.roundRect(bubbleX, bubbleY, bubbleW, bubbleH, 10);
+    ctx.fill();
+
+    // Reset shadow for border
+    ctx.shadowColor = 'transparent';
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.12)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // Small triangle tail pointing down toward character
+    ctx.beginPath();
+    ctx.moveTo(cx - 6, bubbleY + bubbleH);
+    ctx.lineTo(cx, bubbleY + bubbleH + 8);
+    ctx.lineTo(cx + 6, bubbleY + bubbleH);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
+    ctx.fill();
+    ctx.stroke();
+
+    // Message text (truncated by sender, but enforce max width with ellipsis)
+    ctx.fillStyle = '#1a1a1a';
+    ctx.font = '12px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    let displayText = text;
+    while (ctx.measureText(displayText).width > contentW && displayText.length > 3) {
+      displayText = displayText.slice(0, -4) + '...';
+    }
+    ctx.fillText(displayText, cx, bubbleY + padding);
+
+    // Quip text (italic, lighter color)
+    ctx.fillStyle = '#666';
+    ctx.font = 'italic 11px system-ui, sans-serif';
+    let displayQuip = quip;
+    while (ctx.measureText(displayQuip).width > contentW && displayQuip.length > 3) {
+      displayQuip = displayQuip.slice(0, -4) + '...';
+    }
+    ctx.fillText(displayQuip, cx, bubbleY + padding + 16 + lineGap);
+
+    ctx.restore();
   }
 
   private _clearCanvas(): void {

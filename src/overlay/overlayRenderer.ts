@@ -54,24 +54,37 @@ ipcRenderer.on('bw-msg', (_event, data: unknown) => {
     case 'setCharacterState':
       animator.setCharacterState(msg.id, msg.state);
       break;
+    case 'showThoughtBubble':
+      animator.showThoughtBubble(msg.id, msg.message, msg.quip, msg.attempt);
+      break;
+    case 'hideThoughtBubble':
+      animator.hideThoughtBubble(msg.id);
+      break;
   }
 });
 
-// Mousemove hit-test: toggle click-through based on whether cursor is over a character sprite.
-// When over a sprite: disable click-through so click events are captured.
-// When not over a sprite: enable click-through with forwarding so mousemove continues to arrive.
+// Mousemove hit-test: toggle click-through based on whether cursor is over a character sprite
+// or thought bubble. When over either: disable click-through so click events are captured.
+// When not over either: enable click-through with forwarding so mousemove continues to arrive.
 canvas.addEventListener('mousemove', (e: MouseEvent) => {
+  const bubbleHitId = animator?.hitTestBubble(e.clientX, e.clientY) ?? null;
   const hitId = animator?.hitTest(e.clientX, e.clientY) ?? null;
-  if (hitId) {
+  if (bubbleHitId || hitId) {
     ipcRenderer.send('set-ignore-mouse-events', false);
   } else {
     ipcRenderer.send('set-ignore-mouse-events', true, { forward: true });
   }
 });
 
-// Click handler: if clicking over a sprite, forward the character-clicked event to the
-// overlay process which will relay it to the extension host via stdout.
+// Click handler: check thought bubble hit first (same action: focus CC tab), then character sprite.
 canvas.addEventListener('click', (e: MouseEvent) => {
+  // Check thought bubble hit first — same action (focus CC tab)
+  const bubbleHitId = animator?.hitTestBubble(e.clientX, e.clientY) ?? null;
+  if (bubbleHitId) {
+    ipcRenderer.send('character-clicked', bubbleHitId);
+    return;
+  }
+  // Then character sprite
   const hitId = animator?.hitTest(e.clientX, e.clientY) ?? null;
   if (hitId) {
     ipcRenderer.send('character-clicked', hitId);
