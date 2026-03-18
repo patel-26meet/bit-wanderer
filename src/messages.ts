@@ -1,9 +1,14 @@
+export type CharacterState = 'idle' | 'thinking' | 'needs-input' | 'celebrating';
+
 // Extension Host -> Webview
 export type HostToWebviewMessage =
   | { type: 'addCharacter'; id: string; x: number; y: number; label: string }
   | { type: 'removeCharacter'; id: string }
   | { type: 'updateSettings'; characterSize: 'small' | 'medium' | 'large' }
-  | { type: 'setEnabled'; enabled: boolean };
+  | { type: 'setEnabled'; enabled: boolean }
+  | { type: 'setCharacterState'; id: string; state: CharacterState }
+  | { type: 'showThoughtBubble'; id: string; message: string; quip: string; attempt: number }
+  | { type: 'hideThoughtBubble'; id: string };
 
 // Webview -> Extension Host
 export type WebviewToHostMessage =
