@@ -1,13 +1,14 @@
 import * as vscode from 'vscode';
 import { OverlayManager } from './overlay/OverlayManager';
 import { CharacterSize } from './messages';
+import { HookServer } from './hooks/HookServer';
 
 // --- Session Tracker -----------------------------------------------------------
 
 function isClaudeCodeTab(tab: vscode.Tab): boolean {
   return (
     tab.input instanceof vscode.TabInputWebview &&
-    (tab.input as vscode.TabInputWebview).viewType === 'claudeVSCodePanel'
+    (tab.input as vscode.TabInputWebview).viewType === 'mainThreadWebview-claudeVSCodePanel'
   );
 }
 
@@ -15,36 +16,10 @@ function generateId(): string {
   return Math.random().toString(36).slice(2, 10);
 }
 
-/**
- * Computes the label string for a Claude Code tab based on the
- * bitwanderer.characterLabel setting.
- */
-function resolveLabel(
-  tab: vscode.Tab,
-  sequentialNumber: number,
-  labelMode: string
-): string {
-  switch (labelMode) {
-    case 'workspace': {
-      const folderName = vscode.workspace.workspaceFolders?.[0]?.name ?? 'ws';
-      return folderName.length > 12 ? folderName.slice(0, 12) + '...' : folderName;
-    }
-    case 'chatTitle': {
-      const title = tab.label ?? 'Claude Code';
-      return title.length > 16 ? title.slice(0, 16) + '...' : title;
-    }
-    case 'number':
-    default:
-      return String(sequentialNumber);
-  }
-}
 
 class SessionTracker {
-  // Maps character id -> { tab, viewColumn } for focus-on-click
-  private _sessions: Map<string, { tab: vscode.Tab; viewColumn: number | undefined }> =
-    new Map();
-  // Maps tab key (label + col) -> character id for deduplication
-  private _tabKeys: Map<string, string> = new Map();
+  // Ordered list of active character IDs — index 0 = oldest
+  private _ids: string[] = [];
   private _counter = 0;
   private _overlay: OverlayManager;
 
@@ -52,70 +27,79 @@ class SessionTracker {
     this._overlay = overlay;
   }
 
-  /** Scan already-open tabs at activation time */
-  public scanExisting(): void {
-    const labelMode =
-      vscode.workspace.getConfiguration('bitwanderer').get<string>('characterLabel', 'number');
+  public scanExisting(): void { this._sync(); }
+
+  public handleTabChange(event: vscode.TabChangeEvent): void {
+    const openedInfo = event.opened.map(t => {
+      const vt = t.input instanceof vscode.TabInputWebview ? (t.input as vscode.TabInputWebview).viewType : '?';
+      return `"${t.label}"(col=${t.group.viewColumn},vt=${vt})`;
+    });
+    const closedInfo = event.closed.map(t => {
+      const vt = t.input instanceof vscode.TabInputWebview ? (t.input as vscode.TabInputWebview).viewType : '?';
+      return `"${t.label}"(col=${t.group.viewColumn},vt=${vt})`;
+    });
+    console.log(`[BW] onDidChangeTabs opened=[${openedInfo}] closed=[${closedInfo}]`);
+    this._sync();
+  }
+
+  public focusTab(_id: string): void {
+    // All CC tabs share one editor group — focus it
     for (const group of vscode.window.tabGroups.all) {
       for (const tab of group.tabs) {
         if (isClaudeCodeTab(tab)) {
-          this._spawnCharacter(tab, labelMode);
+          vscode.commands.executeCommand(
+            'workbench.action.focusNthEditorGroup',
+            (group.viewColumn ?? 1) - 1
+          );
+          return;
         }
       }
     }
   }
 
-  public handleTabChange(event: vscode.TabChangeEvent): void {
-    const labelMode =
-      vscode.workspace.getConfiguration('bitwanderer').get<string>('characterLabel', 'number');
-
-    for (const tab of event.opened) {
-      if (isClaudeCodeTab(tab)) {
-        this._spawnCharacter(tab, labelMode);
+  /** Count live CC tabs and grow/shrink character list to match. */
+  private _sync(): void {
+    let target = 0;
+    const tabInfo: string[] = [];
+    for (const group of vscode.window.tabGroups.all) {
+      for (const tab of group.tabs) {
+        const isCC = isClaudeCodeTab(tab);
+        const vt = tab.input instanceof vscode.TabInputWebview
+          ? (tab.input as vscode.TabInputWebview).viewType : '?';
+        tabInfo.push(`[col=${group.viewColumn} label="${tab.label}" vt=${vt} isCC=${isCC}]`);
+        if (isCC) { target++; }
       }
     }
+    console.log(`[BW] sync: target=${target} current=${this._ids.length} tabs=${tabInfo.join(' ')}`);
 
-    for (const tab of event.closed) {
-      const key = this._tabKey(tab);
-      const id = this._tabKeys.get(key);
-      if (id) {
-        this._tabKeys.delete(key);
-        this._sessions.delete(id);
-        this._overlay.removeSessionCharacter(id);
+    const current = this._ids.length;
+    if (target === current) { return; }
+
+    const labelMode = vscode.workspace
+      .getConfiguration('bitwanderer')
+      .get<string>('characterLabel', 'number');
+
+    if (target > current) {
+      // Spawn one character per new tab
+      for (let i = 0; i < target - current; i++) {
+        this._counter++;
+        const id = generateId();
+        const label = labelMode === 'workspace'
+          ? (() => { const n = vscode.workspace.workspaceFolders?.[0]?.name ?? 'ws'; return n.length > 12 ? n.slice(0, 12) + '...' : n; })()
+          : String(this._counter);
+        const { x, y } = this._randomEdgeSpawn();
+        this._ids.push(id);
+        this._overlay.addSessionCharacter(id, x, y, label);
       }
+    } else {
+      // Remove most-recently-spawned characters first (LIFO)
+      for (let i = 0; i < current - target; i++) {
+        const id = this._ids.pop();
+        if (id) { this._overlay.removeSessionCharacter(id); }
+      }
+      // Reset counter when all tabs gone so next session starts from 1
+      if (this._ids.length === 0) { this._counter = 0; }
     }
-  }
-
-  public focusTab(id: string): void {
-    const session = this._sessions.get(id);
-    if (!session) return;
-    const col = session.viewColumn;
-    if (col !== undefined) {
-      // focusNthEditorGroup uses 0-based index; viewColumn is 1-based
-      vscode.commands.executeCommand('workbench.action.focusNthEditorGroup', col - 1);
-    }
-  }
-
-  private _spawnCharacter(tab: vscode.Tab, labelMode: string): void {
-    const key = this._tabKey(tab);
-    // Deduplicate — onDidChangeTabs fires 2-3x per operation
-    if (this._tabKeys.has(key)) return;
-
-    this._counter += 1;
-    const id = generateId();
-    const label = resolveLabel(tab, this._counter, labelMode);
-
-    // Spawn just off-screen at a random edge
-    const { x, y } = this._randomEdgeSpawn();
-
-    this._tabKeys.set(key, id);
-    this._sessions.set(id, { tab, viewColumn: tab.group.viewColumn });
-    this._overlay.addSessionCharacter(id, x, y, label);
-  }
-
-  private _tabKey(tab: vscode.Tab): string {
-    // Composite key: label + viewColumn — stable enough for deduplication
-    return `${tab.label}:${tab.group.viewColumn ?? 0}`;
   }
 
   private _randomEdgeSpawn(): { x: number; y: number } {
@@ -150,6 +134,46 @@ export function activate(context: vscode.ExtensionContext) {
 
   // Spawn characters for any CC tabs already open when the extension activates
   tracker.scanExisting();
+
+  // --- Hook Server ---
+  const hookPort = vscode.workspace.getConfiguration('bitwanderer').get<number>('hookPort', 58732);
+  const hookServer = new HookServer((event) => {
+    console.log('[BW] hook event:', event.hook_event_name, 'session:', event.session_id);
+  });
+  hookServer.start(hookPort).then((port) => {
+    console.log(`[BW] HookServer ready on port ${port}`);
+  }).catch((err: Error) => {
+    vscode.window.showErrorMessage(`BitWanderer: Failed to start hook server on port ${hookPort}: ${err.message}`);
+  });
+
+  context.subscriptions.push({ dispose: () => hookServer.dispose() });
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand('bitwanderer.setupHooks', async () => {
+      const port = vscode.workspace.getConfiguration('bitwanderer').get<number>('hookPort', 58732);
+      const snippet = JSON.stringify({
+        hooks: {
+          UserPromptSubmit: [
+            { matcher: '', hooks: [{ type: 'http', url: `http://127.0.0.1:${port}/hook` }] }
+          ],
+          PreToolUse: [
+            { matcher: '', hooks: [{ type: 'http', url: `http://127.0.0.1:${port}/hook` }] }
+          ],
+          Stop: [
+            { matcher: '', hooks: [{ type: 'http', url: `http://127.0.0.1:${port}/hook` }] }
+          ],
+          TaskCompleted: [
+            { matcher: '', hooks: [{ type: 'http', url: `http://127.0.0.1:${port}/hook` }] }
+          ]
+        }
+      }, null, 2);
+      const doc = await vscode.workspace.openTextDocument({ content: snippet, language: 'json' });
+      await vscode.window.showTextDocument(doc);
+      vscode.window.showInformationMessage(
+        'Copy this JSON into ~/.claude/settings.json (merge with existing hooks if any).'
+      );
+    })
+  );
 
   context.subscriptions.push(
     vscode.commands.registerCommand('bitwanderer.toggle', () => {

@@ -19,6 +19,10 @@
       {
         "command": "bitwanderer.toggle",
         "title": "BitWanderer: Toggle Characters"
+      },
+      {
+        "command": "bitwanderer.setupHooks",
+        "title": "BitWanderer: Setup Claude Code Hooks"
       }
     ],
     "configuration": {
@@ -44,6 +48,11 @@
             "Claude Code tab title — may always display 'Claude Code' if CC does not update its panel title"
           ],
           "description": "Label displayed on each character to identify its chat session"
+        },
+        "bitwanderer.hookPort": {
+          "type": "number",
+          "default": 58732,
+          "description": "Port for the local HTTP server that receives Claude Code hook events. Must match the port in your ~/.claude/settings.json hooks configuration."
         }
       }
     }
