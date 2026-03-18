@@ -51,6 +51,9 @@ ipcRenderer.on('bw-msg', (_event, data: unknown) => {
     case 'setEnabled':
       animator.setEnabled(msg.enabled);
       break;
+    case 'setCharacterState':
+      animator.setCharacterState(msg.id, msg.state);
+      break;
   }
 });
 

@@ -1,5 +1,5 @@
 import { Character } from './Character';
-import { CharacterSize } from '../messages';
+import { CharacterSize, CharacterState } from '../messages';
 
 export class Animator {
   private _canvas: HTMLCanvasElement;
@@ -95,6 +95,13 @@ export class Animator {
     } else {
       this.stop();
       this._clearCanvas();
+    }
+  }
+
+  public setCharacterState(id: string, state: CharacterState): void {
+    const char = this._characters.get(id);
+    if (char) {
+      char.setState(state);
     }
   }
 

@@ -1,5 +1,5 @@
 import { getFrame, drawCharacter, FRAME_COUNT } from './spriteUtils';
-import { CHARACTER_SIZES, CharacterSize } from '../messages';
+import { CHARACTER_SIZES, CharacterSize, CharacterState } from '../messages';
 
 export type CharacterMode = 'entering' | 'wandering' | 'exiting';
 
@@ -18,6 +18,7 @@ export class Character {
   private _size: number;
 
   private _mode: CharacterMode = 'wandering';
+  private _state: CharacterState = 'idle';
   private _label: string = '';
   private _exitCallback: (() => void) | null = null;
 
@@ -25,6 +26,13 @@ export class Character {
   private static readonly FRAME_DURATION = 125; // ms per frame
   private static readonly BASE_SPEED = 30; // pixels per second
   private static readonly SPEED_VARIANCE = 15;
+
+  private static readonly STATE_SPEED_MULT: Record<CharacterState, number> = {
+    'idle': 0.4,
+    'thinking': 1.8,
+    'needs-input': 0.0,
+    'celebrating': 0.0,
+  };
 
   constructor(
     id: string,
@@ -68,6 +76,18 @@ export class Character {
 
   public setSize(size: CharacterSize): void {
     this._size = CHARACTER_SIZES[size];
+  }
+
+  public setState(state: CharacterState): void {
+    this._state = state;
+    if (state === 'needs-input' || state === 'celebrating') {
+      this._vx = 0;
+      this._vy = 0;
+    }
+  }
+
+  public get state(): CharacterState {
+    return this._state;
   }
 
   public get renderSize(): number {
@@ -116,8 +136,8 @@ export class Character {
       this._frameTimer -= Character.FRAME_DURATION;
     }
 
-    // Periodic random direction change only in wandering mode
-    if (this._mode === 'wandering') {
+    // Periodic random direction change only in wandering mode AND active states
+    if (this._mode === 'wandering' && (this._state === 'idle' || this._state === 'thinking')) {
       this._directionTimer += deltaMs;
       if (this._directionTimer >= this._directionInterval) {
         this._directionTimer = 0;
@@ -130,10 +150,11 @@ export class Character {
       }
     }
 
-    // Move
+    // Move — entering/exiting modes ignore state speed multipliers (always full speed)
     const deltaSec = deltaMs / 1000;
-    this.x += this._vx * deltaSec;
-    this.y += this._vy * deltaSec;
+    const speedMult = this._mode === 'wandering' ? Character.STATE_SPEED_MULT[this._state] : 1.0;
+    this.x += this._vx * deltaSec * speedMult;
+    this.y += this._vy * deltaSec * speedMult;
 
     // Mode-specific edge handling
     if (this._mode === 'wandering') {
