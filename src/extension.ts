@@ -281,7 +281,7 @@ class StateController {
     this._clearBubbleDismiss(charId);
     this._clearRenotify(charId);
     this._attempts.delete(charId);
-    this._overlay.postMessage({ type: 'hideThoughtBubble', id: charId });
+    this._overlay.hideThoughtBubble(charId);
     if (this._states.get(charId) !== 'thinking') {
       this._states.set(charId, 'thinking');
       this._overlay.setCharacterState(charId, 'thinking');
@@ -313,7 +313,7 @@ class StateController {
     this._clearBubbleDismiss(charId);
     this._clearRenotify(charId);
     this._attempts.delete(charId);
-    this._overlay.postMessage({ type: 'hideThoughtBubble', id: charId });
+    this._overlay.hideThoughtBubble(charId);
     this._states.set(charId, 'celebrating');
     this._overlay.setCharacterState(charId, 'celebrating');
     // Auto-return to idle after CELEBRATION_MS
@@ -369,13 +369,13 @@ class StateController {
 
   private _showBubble(charId: string, message: string, attempt: number, duration: number): void {
     const quip = pickQuip(attempt);
-    this._overlay.postMessage({ type: 'showThoughtBubble', id: charId, message, quip, attempt });
+    this._overlay.showThoughtBubble(charId, message, quip, attempt);
 
     // Auto-dismiss after duration
     this._clearBubbleDismiss(charId);
     this._bubbleDismissTimers.set(charId, setTimeout(() => {
       this._bubbleDismissTimers.delete(charId);
-      this._overlay.postMessage({ type: 'hideThoughtBubble', id: charId });
+      this._overlay.hideThoughtBubble(charId);
 
       // Schedule re-notification if under max attempts and still in needs-input
       if (attempt < StateController.MAX_ATTEMPTS && this._states.get(charId) === 'needs-input') {
@@ -420,7 +420,7 @@ class StateController {
       this._clearBubbleDismiss(charId);
       this._clearRenotify(charId);
       this._attempts.delete(charId);
-      this._overlay.postMessage({ type: 'hideThoughtBubble', id: charId });
+      this._overlay.hideThoughtBubble(charId);
       // Do NOT change state here — the agent will fire UserPromptSubmit when user responds,
       // which will transition to thinking. If user just looks and doesn't respond, needs-input stays.
     }

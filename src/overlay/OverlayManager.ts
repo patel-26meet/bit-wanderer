@@ -94,6 +94,14 @@ export class OverlayManager {
     this._send({ type: 'setCharacterState', id, state });
   }
 
+  public showThoughtBubble(id: string, message: string, quip: string, attempt: number): void {
+    this._send({ type: 'showThoughtBubble', id, message, quip, attempt });
+  }
+
+  public hideThoughtBubble(id: string): void {
+    this._send({ type: 'hideThoughtBubble', id });
+  }
+
   private _send(msg: HostToWebviewMessage): void {
     if (!this._child?.stdin) {
       return;
