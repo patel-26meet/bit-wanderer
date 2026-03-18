@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import * as fs from 'fs';
 import { OverlayManager } from './overlay/OverlayManager';
 import { CharacterSize, CharacterState } from './messages';
 import { HookServer, HookEvent } from './hooks/HookServer';
@@ -16,10 +17,57 @@ function generateId(): string {
   return Math.random().toString(36).slice(2, 10);
 }
 
+// Quip pool — 3 escalation tiers: playful (attempt 1), impatient (attempt 2), dramatic (attempt 3)
+const QUIPS_PLAYFUL = [
+  "psst, they need you!",
+  "hey human, got a sec?",
+  "incoming question!",
+  "your agent has a question",
+  "little help here?",
+  "knock knock... it's your agent",
+  "you've got mail! (sort of)",
+  "brain needed over here",
+  "quick question for ya",
+  "attention required, friend!",
+];
+
+const QUIPS_IMPATIENT = [
+  "still waiting on you...",
+  "hello? anyone there?",
+  "the agent's getting restless",
+  "don't leave them hanging!",
+  "tick tock, human",
+  "your input is needed. like, now.",
+  "paging the human...",
+  "agent says: hurry up please",
+  "they asked nicely the first time",
+  "this won't answer itself",
+];
+
+const QUIPS_DRAMATIC = [
+  "HELLO?? EMERGENCY!!",
+  "the agent is DYING over here",
+  "LAST CALL! FINAL ANSWER!",
+  "S.O.S. from your agent!",
+  "this is NOT a drill!",
+  "DEFCON 1: input required",
+  "the agent has given up hope",
+  "mayday mayday, human needed",
+  "I can't hold them off much longer!",
+  "this is my FINAL plea!",
+];
+
+function pickQuip(attempt: number): string {
+  const pool = attempt <= 1 ? QUIPS_PLAYFUL : attempt === 2 ? QUIPS_IMPATIENT : QUIPS_DRAMATIC;
+  return pool[Math.floor(Math.random() * pool.length)];
+}
 
 class SessionTracker {
-  // Ordered list of active character IDs — index 0 = oldest
+  // Parallel arrays: _ids[i] is the character for the CC tab with last-known label _labels[i]
   private _ids: string[] = [];
+  private _labels: string[] = [];
+  // Map viewColumn -> charId (best-effort; updated during _sync)
+  private _colToId: Map<number, string> = new Map();
   private _counter = 0;
   private _overlay: OverlayManager;
   private _onRemove: ((id: string) => void) | undefined;
@@ -37,23 +85,15 @@ class SessionTracker {
     return this._ids[0];
   }
 
-  public scanExisting(): void { this._sync(); }
-
-  public handleTabChange(event: vscode.TabChangeEvent): void {
-    const openedInfo = event.opened.map(t => {
-      const vt = t.input instanceof vscode.TabInputWebview ? (t.input as vscode.TabInputWebview).viewType : '?';
-      return `"${t.label}"(col=${t.group.viewColumn},vt=${vt})`;
-    });
-    const closedInfo = event.closed.map(t => {
-      const vt = t.input instanceof vscode.TabInputWebview ? (t.input as vscode.TabInputWebview).viewType : '?';
-      return `"${t.label}"(col=${t.group.viewColumn},vt=${vt})`;
-    });
-    console.log(`[BW] onDidChangeTabs opened=[${openedInfo}] closed=[${closedInfo}]`);
-    this._sync();
+  public getCharacterByColumn(col: number): string | undefined {
+    return this._colToId.get(col);
   }
 
+  public scanExisting(): void { this._sync(); }
+
+  public handleTabChange(_event: vscode.TabChangeEvent): void { this._sync(); }
+
   public focusTab(_id: string): void {
-    // All CC tabs share one editor group — focus it
     for (const group of vscode.window.tabGroups.all) {
       for (const tab of group.tabs) {
         if (isClaudeCodeTab(tab)) {
@@ -67,52 +107,86 @@ class SessionTracker {
     }
   }
 
-  /** Count live CC tabs and grow/shrink character list to match. */
   private _sync(): void {
-    let target = 0;
-    const tabInfo: string[] = [];
+    // Collect current CC tabs in tab-bar order
+    const currentTabs: vscode.Tab[] = [];
     for (const group of vscode.window.tabGroups.all) {
       for (const tab of group.tabs) {
-        const isCC = isClaudeCodeTab(tab);
-        const vt = tab.input instanceof vscode.TabInputWebview
-          ? (tab.input as vscode.TabInputWebview).viewType : '?';
-        tabInfo.push(`[col=${group.viewColumn} label="${tab.label}" vt=${vt} isCC=${isCC}]`);
-        if (isCC) { target++; }
+        if (isClaudeCodeTab(tab)) { currentTabs.push(tab); }
       }
     }
-    console.log(`[BW] sync: target=${target} current=${this._ids.length} tabs=${tabInfo.join(' ')}`);
-
+    const currentLabels = currentTabs.map(t => t.label);
+    const target = currentLabels.length;
     const current = this._ids.length;
-    if (target === current) { return; }
+
+    if (target === current) {
+      // Same count — just refresh labels (conversations may have been renamed)
+      this._labels = currentLabels.slice();
+      // Refresh colToId mapping
+      this._colToId.clear();
+      for (let i = 0; i < currentTabs.length; i++) {
+        const col = currentTabs[i].group.viewColumn;
+        if (col !== undefined && this._ids[i]) {
+          this._colToId.set(col, this._ids[i]);
+        }
+      }
+      return;
+    }
 
     const labelMode = vscode.workspace
       .getConfiguration('bitwanderer')
       .get<string>('characterLabel', 'number');
 
     if (target > current) {
-      // Spawn one character per new tab
+      // New tabs — spawn one character per extra tab
       for (let i = 0; i < target - current; i++) {
         this._counter++;
         const id = generateId();
-        const label = labelMode === 'workspace'
+        const charLabel = labelMode === 'workspace'
           ? (() => { const n = vscode.workspace.workspaceFolders?.[0]?.name ?? 'ws'; return n.length > 12 ? n.slice(0, 12) + '...' : n; })()
           : String(this._counter);
         const { x, y } = this._randomEdgeSpawn();
         this._ids.push(id);
-        this._overlay.addSessionCharacter(id, x, y, label);
+        this._labels.push(currentLabels[current + i]);
+        const col = currentTabs[current + i].group.viewColumn;
+        if (col !== undefined) { this._colToId.set(col, id); }
+        this._overlay.addSessionCharacter(id, x, y, charLabel);
       }
     } else {
-      // Remove most-recently-spawned characters first (LIFO)
-      for (let i = 0; i < current - target; i++) {
-        const id = this._ids.pop();
+      // Tabs removed — diff old label sequence vs new to find which positions disappeared
+      const removedIndices = this._diffRemovedIndices(this._labels, currentLabels);
+      // Remove in reverse so splicing doesn't shift remaining indices
+      for (const i of removedIndices.slice().reverse()) {
+        const id = this._ids.splice(i, 1)[0];
+        this._labels.splice(i, 1);
         if (id) {
+          // Remove from colToId
+          for (const [col, cid] of this._colToId) {
+            if (cid === id) { this._colToId.delete(col); break; }
+          }
           this._overlay.removeSessionCharacter(id);
           this._onRemove?.(id);
         }
       }
-      // Reset counter when all tabs gone so next session starts from 1
       if (this._ids.length === 0) { this._counter = 0; }
     }
+  }
+
+  /**
+   * Greedy LCS diff: find indices in oldLabels that are absent from newLabels.
+   * Works correctly when labels are unique; falls back to first-match for duplicates.
+   */
+  private _diffRemovedIndices(oldLabels: string[], newLabels: string[]): number[] {
+    const removed: number[] = [];
+    let j = 0;
+    for (let i = 0; i < oldLabels.length; i++) {
+      if (j < newLabels.length && oldLabels[i] === newLabels[j]) {
+        j++; // matched — this slot survived
+      } else {
+        removed.push(i); // this slot was removed
+      }
+    }
+    return removed;
   }
 
   private _randomEdgeSpawn(): { x: number; y: number } {
@@ -150,8 +224,21 @@ class StateController {
   // character id -> current state
   private _states: Map<string, CharacterState> = new Map();
 
+  // Re-notification timers (30s cycle)
+  private _renotifyTimers: Map<string, NodeJS.Timeout> = new Map();
+  // Current attempt count per character (1-3)
+  private _attempts: Map<string, number> = new Map();
+  // Bubble auto-dismiss timers
+  private _bubbleDismissTimers: Map<string, NodeJS.Timeout> = new Map();
+  // Last transcript path from Stop event per character
+  private _lastTranscriptPath: Map<string, string> = new Map();
+
   private static readonly DEBOUNCE_MS = 7000;    // 7s — thinking stays active 7s after last activity
   private static readonly CELEBRATION_MS = 2500; // 2.5s — celebrate then return to idle
+  private static readonly INITIAL_BUBBLE_MS = 9000;    // 9s (within 8-10s per CONTEXT.md)
+  private static readonly RENOTIFY_DELAY_MS = 30000;   // 30s
+  private static readonly RENOTIFY_BUBBLE_MS = 5000;   // 5s for re-notification bubbles
+  private static readonly MAX_ATTEMPTS = 3;
 
   constructor(overlay: OverlayManager, tracker: SessionTracker) {
     this._overlay = overlay;
@@ -191,25 +278,42 @@ class StateController {
   private _setThinking(charId: string): void {
     this._clearDebounce(charId);
     this._clearCelebration(charId);
+    this._clearBubbleDismiss(charId);
+    this._clearRenotify(charId);
+    this._attempts.delete(charId);
+    this._overlay.postMessage({ type: 'hideThoughtBubble', id: charId });
     if (this._states.get(charId) !== 'thinking') {
       this._states.set(charId, 'thinking');
       this._overlay.setCharacterState(charId, 'thinking');
     }
   }
 
-  private _startDebounce(charId: string, _event: HookEvent): void {
+  private _startDebounce(charId: string, event: HookEvent): void {
+    // If already needs-input, a new Stop doesn't restart the debounce — only UserPromptSubmit/PreToolUse does
+    const currentState = this._states.get(charId);
+    if (currentState === 'needs-input') { return; }
+
     this._clearDebounce(charId);
-    // After DEBOUNCE_MS with no new activity -> transition to idle.
+
+    // Store transcript_path if Stop event (used for bubble content)
+    if (event.hook_event_name === 'Stop' && 'transcript_path' in event) {
+      this._lastTranscriptPath.set(charId, event.transcript_path);
+    }
+
+    // After DEBOUNCE_MS with no new activity -> transition to needs-input.
     this._debounceTimers.set(charId, setTimeout(() => {
       this._debounceTimers.delete(charId);
-      this._states.set(charId, 'idle');
-      this._overlay.setCharacterState(charId, 'idle');
+      this._setNeedsInput(charId);
     }, StateController.DEBOUNCE_MS));
   }
 
   private _setCelebrating(charId: string): void {
     this._clearDebounce(charId);
     this._clearCelebration(charId);
+    this._clearBubbleDismiss(charId);
+    this._clearRenotify(charId);
+    this._attempts.delete(charId);
+    this._overlay.postMessage({ type: 'hideThoughtBubble', id: charId });
     this._states.set(charId, 'celebrating');
     this._overlay.setCharacterState(charId, 'celebrating');
     // Auto-return to idle after CELEBRATION_MS
@@ -228,6 +332,98 @@ class StateController {
   private _clearCelebration(charId: string): void {
     const timer = this._celebrationTimers.get(charId);
     if (timer) { clearTimeout(timer); this._celebrationTimers.delete(charId); }
+  }
+
+  private _clearBubbleDismiss(charId: string): void {
+    const timer = this._bubbleDismissTimers.get(charId);
+    if (timer) { clearTimeout(timer); this._bubbleDismissTimers.delete(charId); }
+  }
+
+  private _clearRenotify(charId: string): void {
+    const timer = this._renotifyTimers.get(charId);
+    if (timer) { clearTimeout(timer); this._renotifyTimers.delete(charId); }
+  }
+
+  private async _setNeedsInput(charId: string): Promise<void> {
+    this._states.set(charId, 'needs-input');
+    this._overlay.setCharacterState(charId, 'needs-input');
+
+    // Read last assistant message from transcript for bubble content
+    let message = 'Your agent needs input';
+    const transcriptPath = this._lastTranscriptPath.get(charId);
+    if (transcriptPath) {
+      try {
+        const content = await this._readLastAssistantMessage(transcriptPath);
+        if (content) {
+          message = content.length > 100 ? content.slice(0, 97) + '...' : content;
+        }
+      } catch {
+        // Use default message if transcript read fails
+      }
+    }
+
+    // Start bubble notification cycle
+    this._attempts.set(charId, 1);
+    this._showBubble(charId, message, 1, StateController.INITIAL_BUBBLE_MS);
+  }
+
+  private _showBubble(charId: string, message: string, attempt: number, duration: number): void {
+    const quip = pickQuip(attempt);
+    this._overlay.postMessage({ type: 'showThoughtBubble', id: charId, message, quip, attempt });
+
+    // Auto-dismiss after duration
+    this._clearBubbleDismiss(charId);
+    this._bubbleDismissTimers.set(charId, setTimeout(() => {
+      this._bubbleDismissTimers.delete(charId);
+      this._overlay.postMessage({ type: 'hideThoughtBubble', id: charId });
+
+      // Schedule re-notification if under max attempts and still in needs-input
+      if (attempt < StateController.MAX_ATTEMPTS && this._states.get(charId) === 'needs-input') {
+        this._clearRenotify(charId);
+        this._renotifyTimers.set(charId, setTimeout(() => {
+          this._renotifyTimers.delete(charId);
+          if (this._states.get(charId) === 'needs-input') {
+            const nextAttempt = attempt + 1;
+            this._attempts.set(charId, nextAttempt);
+            this._showBubble(charId, message, nextAttempt, StateController.RENOTIFY_BUBBLE_MS);
+          }
+        }, StateController.RENOTIFY_DELAY_MS));
+      }
+    }, duration));
+  }
+
+  private async _readLastAssistantMessage(transcriptPath: string): Promise<string | null> {
+    try {
+      const content = fs.readFileSync(transcriptPath, 'utf8');
+      const lines = content.trim().split('\n');
+      // Read from the end to find the last assistant message
+      for (let i = lines.length - 1; i >= 0; i--) {
+        try {
+          const record = JSON.parse(lines[i]);
+          if (record.type === 'assistant' && record.message?.content) {
+            // Extract text from content (may be array of blocks or string)
+            const contentBlocks = Array.isArray(record.message.content) ? record.message.content : [record.message.content];
+            for (const block of contentBlocks) {
+              if (typeof block === 'string') { return block; }
+              if (block.type === 'text' && typeof block.text === 'string') { return block.text; }
+            }
+          }
+        } catch { /* skip malformed line */ }
+      }
+    } catch { /* file read failed */ }
+    return null;
+  }
+
+  public onChatTabFocused(charId: string): void {
+    // "Responded" signal — stop re-notification cycle
+    if (this._states.get(charId) === 'needs-input') {
+      this._clearBubbleDismiss(charId);
+      this._clearRenotify(charId);
+      this._attempts.delete(charId);
+      this._overlay.postMessage({ type: 'hideThoughtBubble', id: charId });
+      // Do NOT change state here — the agent will fire UserPromptSubmit when user responds,
+      // which will transition to thinking. If user just looks and doesn't respond, needs-input stays.
+    }
   }
 
   /**
@@ -253,6 +449,10 @@ class StateController {
   public onCharacterRemoved(charId: string): void {
     this._clearDebounce(charId);
     this._clearCelebration(charId);
+    this._clearBubbleDismiss(charId);
+    this._clearRenotify(charId);
+    this._attempts.delete(charId);
+    this._lastTranscriptPath.delete(charId);
     this._states.delete(charId);
     // Clean cwd cache entries pointing to this character
     for (const [cwd, id] of this._cwdToCharId) {
@@ -263,8 +463,12 @@ class StateController {
   public dispose(): void {
     for (const timer of this._debounceTimers.values()) { clearTimeout(timer); }
     for (const timer of this._celebrationTimers.values()) { clearTimeout(timer); }
+    for (const timer of this._renotifyTimers.values()) { clearTimeout(timer); }
+    for (const timer of this._bubbleDismissTimers.values()) { clearTimeout(timer); }
     this._debounceTimers.clear();
     this._celebrationTimers.clear();
+    this._renotifyTimers.clear();
+    this._bubbleDismissTimers.clear();
   }
 }
 
@@ -348,6 +552,22 @@ export function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(
     vscode.window.tabGroups.onDidChangeTabs((event) => {
       tracker?.handleTabChange(event);
+    })
+  );
+
+  // Tab focus detection: when a CC chat tab becomes active, stop re-notification cycle
+  context.subscriptions.push(
+    vscode.window.tabGroups.onDidChangeTabs((event) => {
+      for (const tab of event.changed) {
+        if (tab.isActive && isClaudeCodeTab(tab)) {
+          // This CC tab just became active — find its character
+          const col = tab.group.viewColumn;
+          const charId = tracker?.getCharacterByColumn(col);
+          if (charId) {
+            stateController.onChatTabFocused(charId);
+          }
+        }
+      }
     })
   );
 
