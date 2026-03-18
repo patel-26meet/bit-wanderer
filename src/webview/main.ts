@@ -44,7 +44,7 @@ window.addEventListener('message', (event) => {
   const msg = event.data as HostToWebviewMessage;
   switch (msg.type) {
     case 'addCharacter':
-      animator.addCharacter(msg.id, msg.x, msg.y);
+      animator.addCharacter(msg.id, msg.x, msg.y, msg.label);
       break;
     case 'removeCharacter':
       animator.removeCharacter(msg.id);
