@@ -2,7 +2,7 @@
 // Receives JSON-line messages from the extension host via stdin.
 // Creates a transparent, click-through, always-on-top BrowserWindow.
 
-const { app, BrowserWindow, screen } = require('electron');
+const { app, BrowserWindow, screen, ipcMain } = require('electron');
 const path = require('path');
 
 // Hide from Dock and Mission Control on macOS
@@ -36,7 +36,7 @@ app.whenReady().then(() => {
     },
   });
 
-  overlayWin.setIgnoreMouseEvents(true);
+  overlayWin.setIgnoreMouseEvents(true, { forward: true });
 
   const htmlPath = path.join(extensionPath, 'media', 'overlay.html');
   overlayWin.loadFile(htmlPath);
@@ -48,12 +48,30 @@ app.whenReady().then(() => {
     overlayWin.webContents.send('bw-init', spritePath);
   });
 
+  // Re-assert setIgnoreMouseEvents after every page load (Electron bug #15376:
+  // forwarding state is reset on renderer reload)
+  overlayWin.webContents.on('did-finish-load', () => {
+    overlayWin.setIgnoreMouseEvents(true, { forward: true });
+  });
+
   // Re-assert always-on-top when other windows steal focus
   setInterval(() => {
     if (overlayWin && !overlayWin.isDestroyed()) {
       overlayWin.setAlwaysOnTop(true, 'screen-saver');
     }
   }, 2000);
+
+  // IPC: renderer requests selective click-through toggling
+  ipcMain.on('set-ignore-mouse-events', (event, ignore, options) => {
+    if (overlayWin && !overlayWin.isDestroyed()) {
+      overlayWin.setIgnoreMouseEvents(ignore, options || {});
+    }
+  });
+
+  // IPC: renderer reports a character was clicked; forward to extension host via stdout
+  ipcMain.on('character-clicked', (event, id) => {
+    process.stdout.write(JSON.stringify({ type: 'characterClicked', id }) + '\n');
+  });
 });
 
 // Forward stdin messages to the renderer

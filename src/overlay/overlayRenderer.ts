@@ -5,6 +5,7 @@ import { HostToWebviewMessage } from '../messages';
 declare const require: (module: string) => {
   ipcRenderer: {
     on(channel: string, listener: (event: unknown, data: unknown) => void): void;
+    send(channel: string, ...args: unknown[]): void;
   };
 };
 
@@ -50,5 +51,26 @@ ipcRenderer.on('bw-msg', (_event, data: unknown) => {
     case 'setEnabled':
       animator.setEnabled(msg.enabled);
       break;
+  }
+});
+
+// Mousemove hit-test: toggle click-through based on whether cursor is over a character sprite.
+// When over a sprite: disable click-through so click events are captured.
+// When not over a sprite: enable click-through with forwarding so mousemove continues to arrive.
+canvas.addEventListener('mousemove', (e: MouseEvent) => {
+  const hitId = animator?.hitTest(e.clientX, e.clientY) ?? null;
+  if (hitId) {
+    ipcRenderer.send('set-ignore-mouse-events', false);
+  } else {
+    ipcRenderer.send('set-ignore-mouse-events', true, { forward: true });
+  }
+});
+
+// Click handler: if clicking over a sprite, forward the character-clicked event to the
+// overlay process which will relay it to the extension host via stdout.
+canvas.addEventListener('click', (e: MouseEvent) => {
+  const hitId = animator?.hitTest(e.clientX, e.clientY) ?? null;
+  if (hitId) {
+    ipcRenderer.send('character-clicked', hitId);
   }
 });
