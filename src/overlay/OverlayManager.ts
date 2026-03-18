@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as cp from 'child_process';
-import { HostToWebviewMessage, CharacterSize, OverlayToHostMessage } from '../messages';
+import { HostToWebviewMessage, CharacterSize, CharacterState, OverlayToHostMessage } from '../messages';
 
 export class OverlayManager {
   private _child: cp.ChildProcess | undefined;
@@ -88,6 +88,10 @@ export class OverlayManager {
 
   public removeSessionCharacter(id: string): void {
     this._send({ type: 'removeCharacter', id });
+  }
+
+  public setCharacterState(id: string, state: CharacterState): void {
+    this._send({ type: 'setCharacterState', id, state });
   }
 
   private _send(msg: HostToWebviewMessage): void {

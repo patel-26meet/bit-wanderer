@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { OverlayManager } from './overlay/OverlayManager';
-import { CharacterSize } from './messages';
-import { HookServer } from './hooks/HookServer';
+import { CharacterSize, CharacterState } from './messages';
+import { HookServer, HookEvent } from './hooks/HookServer';
 
 // --- Session Tracker -----------------------------------------------------------
 
@@ -22,9 +22,19 @@ class SessionTracker {
   private _ids: string[] = [];
   private _counter = 0;
   private _overlay: OverlayManager;
+  private _onRemove: ((id: string) => void) | undefined;
 
-  constructor(overlay: OverlayManager) {
+  constructor(overlay: OverlayManager, onRemove?: (id: string) => void) {
     this._overlay = overlay;
+    this._onRemove = onRemove;
+  }
+
+  public hasCharacter(id: string): boolean {
+    return this._ids.includes(id);
+  }
+
+  public getFirstCharacterId(): string | undefined {
+    return this._ids[0];
   }
 
   public scanExisting(): void { this._sync(); }
@@ -95,7 +105,10 @@ class SessionTracker {
       // Remove most-recently-spawned characters first (LIFO)
       for (let i = 0; i < current - target; i++) {
         const id = this._ids.pop();
-        if (id) { this._overlay.removeSessionCharacter(id); }
+        if (id) {
+          this._overlay.removeSessionCharacter(id);
+          this._onRemove?.(id);
+        }
       }
       // Reset counter when all tabs gone so next session starts from 1
       if (this._ids.length === 0) { this._counter = 0; }
@@ -119,6 +132,142 @@ class SessionTracker {
   }
 }
 
+// --- State Controller ---------------------------------------------------------
+
+class StateController {
+  private _overlay: OverlayManager;
+  private _tracker: SessionTracker;
+
+  // Map cwd -> character id (resolved on first hook event per session)
+  private _cwdToCharId: Map<string, string> = new Map();
+
+  // character id -> debounce timer (thinking -> idle transition)
+  private _debounceTimers: Map<string, NodeJS.Timeout> = new Map();
+
+  // character id -> celebration timer (celebrating -> idle)
+  private _celebrationTimers: Map<string, NodeJS.Timeout> = new Map();
+
+  // character id -> current state
+  private _states: Map<string, CharacterState> = new Map();
+
+  private static readonly DEBOUNCE_MS = 7000;    // 7s — thinking stays active 7s after last activity
+  private static readonly CELEBRATION_MS = 2500; // 2.5s — celebrate then return to idle
+
+  constructor(overlay: OverlayManager, tracker: SessionTracker) {
+    this._overlay = overlay;
+    this._tracker = tracker;
+  }
+
+  public onHookEvent(event: HookEvent): void {
+    const charId = this._resolveCharId(event.cwd);
+    if (!charId) {
+      console.log('[BW] StateController: no character found for cwd:', event.cwd);
+      return;
+    }
+
+    switch (event.hook_event_name) {
+      case 'UserPromptSubmit':
+        this._setThinking(charId);
+        break;
+
+      case 'PreToolUse':
+        // Extend thinking — reset debounce timer
+        this._setThinking(charId);
+        break;
+
+      case 'Stop':
+        // Stop fires on every response turn (not just completion).
+        // Start debounce: if no PreToolUse/UserPromptSubmit follows within DEBOUNCE_MS,
+        // transition to idle.
+        this._startDebounce(charId, event);
+        break;
+
+      case 'TaskCompleted':
+        this._setCelebrating(charId);
+        break;
+    }
+  }
+
+  private _setThinking(charId: string): void {
+    this._clearDebounce(charId);
+    this._clearCelebration(charId);
+    if (this._states.get(charId) !== 'thinking') {
+      this._states.set(charId, 'thinking');
+      this._overlay.setCharacterState(charId, 'thinking');
+    }
+  }
+
+  private _startDebounce(charId: string, _event: HookEvent): void {
+    this._clearDebounce(charId);
+    // After DEBOUNCE_MS with no new activity -> transition to idle.
+    this._debounceTimers.set(charId, setTimeout(() => {
+      this._debounceTimers.delete(charId);
+      this._states.set(charId, 'idle');
+      this._overlay.setCharacterState(charId, 'idle');
+    }, StateController.DEBOUNCE_MS));
+  }
+
+  private _setCelebrating(charId: string): void {
+    this._clearDebounce(charId);
+    this._clearCelebration(charId);
+    this._states.set(charId, 'celebrating');
+    this._overlay.setCharacterState(charId, 'celebrating');
+    // Auto-return to idle after CELEBRATION_MS
+    this._celebrationTimers.set(charId, setTimeout(() => {
+      this._celebrationTimers.delete(charId);
+      this._states.set(charId, 'idle');
+      this._overlay.setCharacterState(charId, 'idle');
+    }, StateController.CELEBRATION_MS));
+  }
+
+  private _clearDebounce(charId: string): void {
+    const timer = this._debounceTimers.get(charId);
+    if (timer) { clearTimeout(timer); this._debounceTimers.delete(charId); }
+  }
+
+  private _clearCelebration(charId: string): void {
+    const timer = this._celebrationTimers.get(charId);
+    if (timer) { clearTimeout(timer); this._celebrationTimers.delete(charId); }
+  }
+
+  /**
+   * Resolve cwd from hook event to a character ID.
+   * Falls back to the first tracked character (common case: one workspace, one CC session).
+   */
+  private _resolveCharId(cwd: string): string | undefined {
+    // Check cache first
+    const cached = this._cwdToCharId.get(cwd);
+    if (cached && this._tracker.hasCharacter(cached)) {
+      return cached;
+    }
+
+    const charId = this._tracker.getFirstCharacterId();
+    if (charId) {
+      this._cwdToCharId.set(cwd, charId);
+      return charId;
+    }
+    return undefined;
+  }
+
+  /** Clean up all timers for a removed character. */
+  public onCharacterRemoved(charId: string): void {
+    this._clearDebounce(charId);
+    this._clearCelebration(charId);
+    this._states.delete(charId);
+    // Clean cwd cache entries pointing to this character
+    for (const [cwd, id] of this._cwdToCharId) {
+      if (id === charId) { this._cwdToCharId.delete(cwd); }
+    }
+  }
+
+  public dispose(): void {
+    for (const timer of this._debounceTimers.values()) { clearTimeout(timer); }
+    for (const timer of this._celebrationTimers.values()) { clearTimeout(timer); }
+    this._debounceTimers.clear();
+    this._celebrationTimers.clear();
+  }
+}
+
 // --- Activation ---------------------------------------------------------------
 
 export function activate(context: vscode.ExtensionContext) {
@@ -130,7 +279,11 @@ export function activate(context: vscode.ExtensionContext) {
 
   overlay.create();
 
-  tracker = new SessionTracker(overlay);
+  // Use late-binding so tracker's onRemove callback can reference stateController
+  // before it is assigned (JavaScript closure captures the variable, not the value).
+  let stateController: StateController;
+  tracker = new SessionTracker(overlay, (id) => stateController?.onCharacterRemoved(id));
+  stateController = new StateController(overlay, tracker);
 
   // Spawn characters for any CC tabs already open when the extension activates
   tracker.scanExisting();
@@ -138,7 +291,7 @@ export function activate(context: vscode.ExtensionContext) {
   // --- Hook Server ---
   const hookPort = vscode.workspace.getConfiguration('bitwanderer').get<number>('hookPort', 58732);
   const hookServer = new HookServer((event) => {
-    console.log('[BW] hook event:', event.hook_event_name, 'session:', event.session_id);
+    stateController.onHookEvent(event);
   });
   hookServer.start(hookPort).then((port) => {
     console.log(`[BW] HookServer ready on port ${port}`);
@@ -147,6 +300,7 @@ export function activate(context: vscode.ExtensionContext) {
   });
 
   context.subscriptions.push({ dispose: () => hookServer.dispose() });
+  context.subscriptions.push({ dispose: () => stateController.dispose() });
 
   context.subscriptions.push(
     vscode.commands.registerCommand('bitwanderer.setupHooks', async () => {
