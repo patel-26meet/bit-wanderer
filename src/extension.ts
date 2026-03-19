@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import { OverlayManager } from './overlay/OverlayManager';
 import { CharacterSize, CharacterState } from './messages';
 import { HookServer, HookEvent } from './hooks/HookServer';
+import { WindowCoordinator } from './hooks/WindowCoordinator';
 
 // --- Session Tracker -----------------------------------------------------------
 
@@ -89,30 +90,63 @@ class SessionTracker {
     return this._colToId.get(col);
   }
 
+  public getColumnByCharacter(id: string): number | undefined {
+    for (const [col, cid] of this._colToId) {
+      if (cid === id) { return col; }
+    }
+    return undefined;
+  }
+
   public scanExisting(): void { this._sync(); }
 
   public handleTabChange(_event: vscode.TabChangeEvent): void { this._sync(); }
 
-  public focusTab(_id: string): void {
-    const FOCUS_COMMANDS: Record<number, string> = {
+  public focusTab(id: string): void {
+    // Collect all CC tabs in tab-bar order — this matches the order in _ids.
+    const allCCTabs: vscode.Tab[] = [];
+    for (const group of vscode.window.tabGroups.all) {
+      for (const tab of group.tabs) {
+        if (isClaudeCodeTab(tab)) { allCCTabs.push(tab); }
+      }
+    }
+
+    const idx = this._ids.indexOf(id);
+    const targetTab = idx >= 0 && idx < allCCTabs.length ? allCCTabs[idx] : undefined;
+
+    // Resolve column: prefer live tab lookup, fall back to cached _colToId.
+    let col: number | undefined = targetTab?.group.viewColumn;
+    if (col === undefined) { col = this.getColumnByCharacter(id); }
+    if (col !== undefined) { this._colToId.set(col, id); } // keep cache fresh
+
+    // Index of the target tab within its group (0-based, for openEditorAtIndex).
+    const posInGroup = targetTab ? targetTab.group.tabs.indexOf(targetTab) : -1;
+
+    console.log(`[BW] SessionTracker: focusTab id=${id} col=${col} tabIdx=${posInGroup}`);
+
+    if (col === undefined) {
+      this._sync();
+      return;
+    }
+
+    const groupCmds: Record<number, string> = {
       1: 'workbench.action.focusFirstEditorGroup',
       2: 'workbench.action.focusSecondEditorGroup',
       3: 'workbench.action.focusThirdEditorGroup',
       4: 'workbench.action.focusFourthEditorGroup',
       5: 'workbench.action.focusFifthEditorGroup',
-      6: 'workbench.action.focusSixthEditorGroup',
-      7: 'workbench.action.focusSeventhEditorGroup',
-      8: 'workbench.action.focusEighthEditorGroup',
     };
-    for (const group of vscode.window.tabGroups.all) {
-      for (const tab of group.tabs) {
-        if (isClaudeCodeTab(tab)) {
-          const cmd = FOCUS_COMMANDS[group.viewColumn ?? 1];
-          if (cmd) { vscode.commands.executeCommand(cmd); }
-          return;
-        }
+    const focusGroupCmd = groupCmds[col] ?? 'workbench.action.focusFirstEditorGroup';
+
+    vscode.commands.executeCommand(focusGroupCmd).then(() => {
+      // After focusing the group, switch to the specific CC tab within it.
+      // openEditorAtIndex uses 0-based index matching the tab-bar position.
+      if (posInGroup >= 0) {
+        return vscode.commands.executeCommand('workbench.action.openEditorAtIndex', posInGroup);
       }
-    }
+    }).then(undefined, (err: unknown) => {
+      console.log(`[BW] SessionTracker: focusTab error col=${col}: ${err}`);
+      this._sync();
+    });
   }
 
   private _sync(): void {
@@ -146,6 +180,11 @@ class SessionTracker {
       .get<string>('characterLabel', 'number');
 
     if (target > current) {
+      // If going from zero characters to some, reattach overlay to the display
+      // the cursor is currently on — better signal than cursor position at spawn time.
+      if (current === 0) {
+        this._overlay.reattachToCurrentDisplay();
+      }
       // New tabs — spawn one character per extra tab
       for (let i = 0; i < target - current; i++) {
         this._counter++;
@@ -157,6 +196,7 @@ class SessionTracker {
         this._ids.push(id);
         this._labels.push(currentLabels[current + i]);
         const col = currentTabs[current + i].group.viewColumn;
+        console.log(`[BW] SessionTracker: _sync add id=${id} col=${col}`);
         if (col !== undefined) { this._colToId.set(col, id); }
         this._overlay.addSessionCharacter(id, x, y, charLabel);
       }
@@ -232,18 +272,26 @@ class StateController {
   // character id -> current state
   private _states: Map<string, CharacterState> = new Map();
 
+  // Characters currently waiting for an AskUserQuestion tool result.
+  // Set when AskUserQuestion PreToolUse fires; cleared in _setThinking.
+  // Allows the next Stop event to break out of needs-input (normally guarded).
+  private _awaitingToolResult: Set<string> = new Set();
+
   // Re-notification timers (30s cycle)
   private _renotifyTimers: Map<string, NodeJS.Timeout> = new Map();
   // Current attempt count per character (1-3)
   private _attempts: Map<string, number> = new Map();
   // Bubble auto-dismiss timers
   private _bubbleDismissTimers: Map<string, NodeJS.Timeout> = new Map();
+  // Generation counter per character — incremented each time a new bubble is shown.
+  // Dismiss callbacks capture their generation at creation time and no-op if stale.
+  private _bubbleGen: Map<string, number> = new Map();
   // Last transcript path from Stop event per character
   private _lastTranscriptPath: Map<string, string> = new Map();
 
   private static readonly DEBOUNCE_MS = 7000;    // 7s — thinking stays active 7s after last activity
   private static readonly CELEBRATION_MS = 2500; // 2.5s — celebrate then return to idle
-  private static readonly INITIAL_BUBBLE_MS = 9000;    // 9s (within 8-10s per CONTEXT.md)
+  private static readonly INITIAL_BUBBLE_MS = 20000;   // 20s
   private static readonly RENOTIFY_DELAY_MS = 30000;   // 30s
   private static readonly RENOTIFY_BUBBLE_MS = 5000;   // 5s for re-notification bubbles
   private static readonly MAX_ATTEMPTS = 3;
@@ -266,8 +314,28 @@ class StateController {
         break;
 
       case 'PreToolUse':
-        // Extend thinking — reset debounce timer
-        this._setThinking(charId);
+        if (event.tool_name === 'AskUserQuestion') {
+          // Log raw tool_input so we can see the actual field names
+          console.log(`[BW] StateController: AskUserQuestion tool_input=${JSON.stringify(event.tool_input)}`);
+          const ti = event.tool_input ?? {};
+          // questions[] array (Claude Code's AskUserQuestion schema)
+          const firstQ = Array.isArray(ti['questions']) && ti['questions'].length > 0
+            ? (ti['questions'][0] as Record<string, unknown>)
+            : null;
+          const question = (
+            typeof firstQ?.['question'] === 'string' ? firstQ['question'] :
+            typeof ti['question'] === 'string' ? ti['question'] :
+            typeof ti['prompt'] === 'string' ? ti['prompt'] :
+            'Your agent has a question'
+          );
+          // Mark that we are waiting for a tool result so the next Stop event
+          // can transition out of needs-input (normally guarded).
+          this._awaitingToolResult.add(charId);
+          this._setNeedsInputWithMessage(charId, question);
+        } else {
+          // Any other tool use — extend thinking, reset debounce
+          this._setThinking(charId);
+        }
         break;
 
       case 'Stop':
@@ -289,6 +357,7 @@ class StateController {
     this._clearBubbleDismiss(charId);
     this._clearRenotify(charId);
     this._attempts.delete(charId);
+    this._awaitingToolResult.delete(charId);
     this._overlay.hideThoughtBubble(charId);
     if (this._states.get(charId) !== 'thinking') {
       console.log(`[BW] StateController: ${charId} → thinking`);
@@ -298,9 +367,20 @@ class StateController {
   }
 
   private _startDebounce(charId: string, event: HookEvent): void {
-    // If already needs-input, a new Stop doesn't restart the debounce — only UserPromptSubmit/PreToolUse does
+    // If already needs-input AND we are NOT waiting for an AskUserQuestion tool result,
+    // a new Stop doesn't restart the debounce — only UserPromptSubmit/PreToolUse does.
+    // When _awaitingToolResult is set the user has just answered an AskUserQuestion, so
+    // we must transition to thinking instead of staying stuck in needs-input.
     const currentState = this._states.get(charId);
-    if (currentState === 'needs-input') { return; }
+    if (currentState === 'needs-input') {
+      if (this._awaitingToolResult.has(charId)) {
+        // User answered the AskUserQuestion — Claude is now processing the result.
+        // Transition immediately to thinking so the bubble clears.
+        console.log(`[BW] StateController: Stop after AskUserQuestion answer — ${charId} → thinking`);
+        this._setThinking(charId);
+      }
+      return;
+    }
 
     this._clearDebounce(charId);
 
@@ -351,6 +431,8 @@ class StateController {
   private _clearBubbleDismiss(charId: string): void {
     const timer = this._bubbleDismissTimers.get(charId);
     if (timer) { clearTimeout(timer); this._bubbleDismissTimers.delete(charId); }
+    // Bump generation so any already-queued callback becomes a no-op
+    this._bubbleGen.set(charId, (this._bubbleGen.get(charId) ?? 0) + 1);
   }
 
   private _clearRenotify(charId: string): void {
@@ -359,7 +441,7 @@ class StateController {
   }
 
   private async _setNeedsInput(charId: string): Promise<void> {
-    console.log(`[BW] StateController: ${charId} → needs-input`);
+    console.log(`[BW] StateController: ${charId} → needs-input (transcript)`);
     this._states.set(charId, 'needs-input');
     this._overlay.setCharacterState(charId, 'needs-input');
 
@@ -382,15 +464,42 @@ class StateController {
     this._showBubble(charId, message, 1, StateController.INITIAL_BUBBLE_MS);
   }
 
+  private _setNeedsInputWithMessage(charId: string, message: string): void {
+    // Already in needs-input and bubble is showing — don't restart cycle
+    if (this._states.get(charId) === 'needs-input') { return; }
+
+    console.log(`[BW] StateController: ${charId} → needs-input (AskUserQuestion)`);
+    this._clearDebounce(charId);
+    this._clearCelebration(charId);
+    this._clearBubbleDismiss(charId);
+    this._clearRenotify(charId);
+    this._states.set(charId, 'needs-input');
+    this._overlay.setCharacterState(charId, 'needs-input');
+
+    const truncated = message.length > 100 ? message.slice(0, 97) + '...' : message;
+    this._attempts.set(charId, 1);
+    this._showBubble(charId, truncated, 1, StateController.INITIAL_BUBBLE_MS);
+  }
+
   private _showBubble(charId: string, message: string, attempt: number, duration: number): void {
     const quip = pickQuip(attempt);
-    console.log(`[BW] StateController: showBubble ${charId} attempt=${attempt} quip="${quip}"`);
+    // Bump generation so any already-queued stale dismiss callbacks become no-ops.
+    // Do NOT call _clearBubbleDismiss here — that would bump gen again and invalidate
+    // the timer we're about to create. Clear the old timer directly instead.
+    const gen = (this._bubbleGen.get(charId) ?? 0) + 1;
+    this._bubbleGen.set(charId, gen);
+    const oldTimer = this._bubbleDismissTimers.get(charId);
+    if (oldTimer) { clearTimeout(oldTimer); this._bubbleDismissTimers.delete(charId); }
+
+    console.log(`[BW] StateController: showBubble ${charId} attempt=${attempt} gen=${gen} quip="${quip}"`);
     this._overlay.showThoughtBubble(charId, message, quip, attempt);
 
     // Auto-dismiss after duration
-    this._clearBubbleDismiss(charId);
     this._bubbleDismissTimers.set(charId, setTimeout(() => {
       this._bubbleDismissTimers.delete(charId);
+      // Guard: if a newer bubble was shown since this timer was set, skip
+      if ((this._bubbleGen.get(charId) ?? 0) !== gen) { return; }
+      console.log(`[BW] StateController: auto-dismiss ${charId} gen=${gen}`);
       this._overlay.hideThoughtBubble(charId);
 
       // Schedule re-notification if under max attempts and still in needs-input
@@ -431,14 +540,24 @@ class StateController {
   }
 
   public onChatTabFocused(charId: string): void {
-    // "Responded" signal — stop re-notification cycle
+    // Stop re-notification cycle — user is looking at the CC window.
+    // Do NOT hide the bubble here: the dialog/question is still showing and the user
+    // hasn't responded yet. The bubble helps them know what to answer.
+    // UserPromptSubmit will fire when they actually respond → _setThinking clears everything.
     if (this._states.get(charId) === 'needs-input') {
-      this._clearBubbleDismiss(charId);
+      console.log(`[BW] StateController: onChatTabFocused ${charId} — stopping re-notify`);
       this._clearRenotify(charId);
       this._attempts.delete(charId);
-      this._overlay.hideThoughtBubble(charId);
-      // Do NOT change state here — the agent will fire UserPromptSubmit when user responds,
-      // which will transition to thinking. If user just looks and doesn't respond, needs-input stays.
+    }
+  }
+
+  /** Called when the user clicks the character sprite or its thought bubble. */
+  public onCharacterClicked(charId: string): void {
+    // If a thought bubble is showing (needs-input), dismiss it and return to thinking.
+    // This lets the user acknowledge the notification without having to open the CC tab.
+    if (this._states.get(charId) === 'needs-input') {
+      console.log(`[BW] StateController: onCharacterClicked ${charId} — dismissing bubble`);
+      this._setThinking(charId);
     }
   }
 
@@ -468,6 +587,8 @@ class StateController {
     this._clearBubbleDismiss(charId);
     this._clearRenotify(charId);
     this._attempts.delete(charId);
+    this._awaitingToolResult.delete(charId);
+    this._bubbleGen.delete(charId);
     this._lastTranscriptPath.delete(charId);
     this._states.delete(charId);
     // Clean cwd cache entries pointing to this character
@@ -494,6 +615,7 @@ export function activate(context: vscode.ExtensionContext) {
   let tracker: SessionTracker | undefined;
 
   const overlay = new OverlayManager(context.extensionUri, (id: string) => {
+    stateController?.onCharacterClicked(id);
     tracker?.focusTab(id);
   });
 
@@ -508,19 +630,35 @@ export function activate(context: vscode.ExtensionContext) {
   // Spawn characters for any CC tabs already open when the extension activates
   tracker.scanExisting();
 
-  // --- Hook Server ---
+  // --- Hook Server + Window Coordinator ---
   const hookPort = vscode.workspace.getConfiguration('bitwanderer').get<number>('hookPort', 58732);
+
   const hookServer = new HookServer((event) => {
-    stateController.onHookEvent(event);
-  });
-  hookServer.start(hookPort).then((port) => {
-    console.log(`[BW] HookServer ready on port ${port}`);
-  }).catch((err: Error) => {
-    vscode.window.showErrorMessage(`BitWanderer: Failed to start hook server on port ${hookPort}: ${err.message}`);
+    coordinator.routeHookEvent(event);
   });
 
+  const coordinator = new WindowCoordinator(
+    hookServer,
+    (event) => stateController.onHookEvent(event),   // onLocalHookEvent
+    () => overlay.reattachToCurrentDisplay(),          // onReattach
+    () => (vscode.workspace.workspaceFolders ?? []).map(f => f.uri.fsPath)  // getWorkspacePaths
+  );
+
+  coordinator.start(hookPort).then(() => {
+    console.log(`[BW] WindowCoordinator ready as ${coordinator.role} (window ${coordinator.windowId})`);
+  }).catch((err: Error) => {
+    vscode.window.showErrorMessage(`BitWanderer: Failed to start coordinator on port ${hookPort}: ${err.message}`);
+  });
+
+  context.subscriptions.push({ dispose: () => coordinator.dispose() });
   context.subscriptions.push({ dispose: () => hookServer.dispose() });
   context.subscriptions.push({ dispose: () => stateController.dispose() });
+
+  context.subscriptions.push(
+    vscode.workspace.onDidChangeWorkspaceFolders(() => {
+      coordinator.updateWorkspacePaths();
+    })
+  );
 
   context.subscriptions.push(
     vscode.commands.registerCommand('bitwanderer.setupHooks', async () => {
@@ -557,8 +695,8 @@ export function activate(context: vscode.ExtensionContext) {
 
   context.subscriptions.push(
     vscode.commands.registerCommand('bitwanderer.reattachOverlay', () => {
-      overlay.reattachToCurrentDisplay();
-      vscode.window.showInformationMessage('BitWanderer: overlay moved to current display.');
+      coordinator.broadcastReattach();
+      vscode.window.showInformationMessage('BitWanderer: overlay reattached on all windows.');
     })
   );
 
