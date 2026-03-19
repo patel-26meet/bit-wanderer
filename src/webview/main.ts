@@ -55,6 +55,19 @@ window.addEventListener('message', (event) => {
     case 'setEnabled':
       animator.setEnabled(msg.enabled);
       break;
+    case 'setCharacterState':
+      animator.setCharacterState(msg.id, msg.state);
+      break;
+    case 'showThoughtBubble':
+      animator.showThoughtBubble(msg.id, msg.message, msg.quip, msg.attempt);
+      break;
+    case 'hideThoughtBubble':
+      animator.hideThoughtBubble(msg.id);
+      break;
+    default: {
+      const _exhaustive: never = msg;
+      void _exhaustive;
+    }
   }
 });
 
