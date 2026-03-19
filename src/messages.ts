@@ -1,3 +1,5 @@
+import type { HookEvent } from './hooks/HookServer';
+
 export type CharacterState = 'idle' | 'thinking' | 'needs-input' | 'celebrating';
 
 // Extension Host -> Webview
@@ -18,6 +20,12 @@ export type WebviewToHostMessage =
 // Overlay process -> Extension Host (via child process stdout JSON lines)
 export type OverlayToHostMessage =
   | { type: 'characterClicked'; id: string };
+
+// Cross-window IPC messages (Unix socket / named pipe JSON lines)
+export type WindowIpcMessage =
+  | { type: 'hookEvent'; event: HookEvent }
+  | { type: 'reattach' }
+  | { type: 'ping' };
 
 // Character size in pixels (sprite render size)
 export const CHARACTER_SIZES = {
