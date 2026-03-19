@@ -69,6 +69,19 @@ app.whenReady().then(() => {
     overlayWin.setIgnoreMouseEvents(true, { forward: true });
   });
 
+  // Send display bounds to the extension host so spawn coordinates can be dynamic
+  function sendDisplayBounds() {
+    const wa = getTargetWorkArea();
+    process.stdout.write(JSON.stringify({ type: 'displayBounds', width: wa.width, height: wa.height }) + '\n');
+  }
+
+  sendDisplayBounds();
+
+  // Re-send when the display configuration changes (resolution, scaling, arrangement)
+  screen.on('display-metrics-changed', () => {
+    sendDisplayBounds();
+  });
+
   // Re-assert always-on-top when other windows steal focus
   overlayWin.on('blur', () => {
     if (!overlayWin.isDestroyed()) {

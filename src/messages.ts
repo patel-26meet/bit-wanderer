@@ -19,7 +19,8 @@ export type WebviewToHostMessage =
 
 // Overlay process -> Extension Host (via child process stdout JSON lines)
 export type OverlayToHostMessage =
-  | { type: 'characterClicked'; id: string };
+  | { type: 'characterClicked'; id: string }
+  | { type: 'displayBounds'; width: number; height: number };
 
 // Cross-window IPC messages (Unix socket / named pipe JSON lines)
 export type WindowIpcMessage =

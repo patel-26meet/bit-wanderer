@@ -9,10 +9,16 @@ export class OverlayManager {
   private readonly _extensionPath: string;
   private _visible = true;
   private _onClickCharacter: ((id: string) => void) | undefined;
+  private _onDisplayBounds: ((width: number, height: number) => void) | undefined;
 
-  constructor(extensionUri: vscode.Uri, onClickCharacter?: (id: string) => void) {
+  constructor(
+    extensionUri: vscode.Uri,
+    onClickCharacter?: (id: string) => void,
+    onDisplayBounds?: (width: number, height: number) => void
+  ) {
     this._extensionPath = extensionUri.fsPath;
     this._onClickCharacter = onClickCharacter;
+    this._onDisplayBounds = onDisplayBounds;
   }
 
   public create(): void {
@@ -82,6 +88,8 @@ export class OverlayManager {
           const msg = JSON.parse(trimmed) as OverlayToHostMessage;
           if (msg.type === 'characterClicked') {
             this._onClickCharacter?.(msg.id);
+          } else if (msg.type === 'displayBounds') {
+            this._onDisplayBounds?.(msg.width, msg.height);
           }
         } catch { /* ignore malformed */ }
       }

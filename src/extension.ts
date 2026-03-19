@@ -72,10 +72,16 @@ class SessionTracker {
   private _counter = 0;
   private _overlay: OverlayManager;
   private _onRemove: ((id: string) => void) | undefined;
+  // Display bounds received from Electron screen API — fallback until first IPC message
+  private _displayBounds: { width: number; height: number } = { width: 1920, height: 1080 };
 
   constructor(overlay: OverlayManager, onRemove?: (id: string) => void) {
     this._overlay = overlay;
     this._onRemove = onRemove;
+  }
+
+  public setDisplayBounds(width: number, height: number): void {
+    this._displayBounds = { width, height };
   }
 
   public hasCharacter(id: string): boolean {
@@ -236,18 +242,15 @@ class SessionTracker {
   }
 
   private _randomEdgeSpawn(): { x: number; y: number } {
-    // Pick a random off-screen edge position. These coordinates are reliably
-    // outside any typical display; Character entering mode walks inward.
-    //   left edge: x = -24, y = random 0..800
-    //   right edge: x = 1920+24, y = random 0..800
-    //   top edge: x = random 0..1600, y = -24
-    //   bottom edge: x = random 0..1600, y = 1080+24
+    const w = this._displayBounds.width;
+    const h = this._displayBounds.height;
+    const margin = 24;
     const edge = Math.floor(Math.random() * 4);
     switch (edge) {
-      case 0: return { x: -24, y: Math.random() * 800 };         // left
-      case 1: return { x: 1920 + 24, y: Math.random() * 800 };   // right
-      case 2: return { x: Math.random() * 1600, y: -24 };        // top
-      default: return { x: Math.random() * 1600, y: 1080 + 24 }; // bottom
+      case 0: return { x: -margin, y: Math.random() * (h - 200) };           // left
+      case 1: return { x: w + margin, y: Math.random() * (h - 200) };        // right
+      case 2: return { x: Math.random() * (w - 300), y: -margin };           // top
+      default: return { x: Math.random() * (w - 300), y: h + margin };       // bottom
     }
   }
 }
@@ -600,10 +603,16 @@ class StateController {
 export function activate(context: vscode.ExtensionContext) {
   let tracker: SessionTracker | undefined;
 
-  const overlay = new OverlayManager(context.extensionUri, (id: string) => {
-    stateController?.onCharacterClicked(id);
-    tracker?.focusTab(id);
-  });
+  const overlay = new OverlayManager(
+    context.extensionUri,
+    (id: string) => {
+      stateController?.onCharacterClicked(id);
+      tracker?.focusTab(id);
+    },
+    (width: number, height: number) => {
+      tracker?.setDisplayBounds(width, height);
+    }
+  );
 
   overlay.create();
 
