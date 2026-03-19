@@ -259,7 +259,7 @@ class SessionTracker {
 
 class StateController {
   private _overlay: OverlayManager;
-  private _tracker: SessionTracker;
+  private _tracker: SessionTracker | undefined;
 
   // Map cwd -> character id (resolved on first hook event per session)
   private _cwdToCharId: Map<string, string> = new Map();
@@ -297,8 +297,11 @@ class StateController {
   private static readonly RENOTIFY_BUBBLE_MS = 5000;   // 5s for re-notification bubbles
   private static readonly MAX_ATTEMPTS = 3;
 
-  constructor(overlay: OverlayManager, tracker: SessionTracker) {
+  constructor(overlay: OverlayManager) {
     this._overlay = overlay;
+  }
+
+  public setSessionTracker(tracker: SessionTracker): void {
     this._tracker = tracker;
   }
 
@@ -555,6 +558,8 @@ class StateController {
    * Falls back to the first tracked character (common case: one workspace, one CC session).
    */
   private _resolveCharId(cwd: string): string | undefined {
+    if (!this._tracker) { return undefined; }
+
     // Check cache first
     const cached = this._cwdToCharId.get(cwd);
     if (cached && this._tracker.hasCharacter(cached)) {
@@ -616,11 +621,9 @@ export function activate(context: vscode.ExtensionContext) {
 
   overlay.create();
 
-  // Use late-binding so tracker's onRemove callback can reference stateController
-  // before it is assigned (JavaScript closure captures the variable, not the value).
-  let stateController: StateController;
-  tracker = new SessionTracker(overlay, (id) => stateController?.onCharacterRemoved(id));
-  stateController = new StateController(overlay, tracker);
+  const stateController = new StateController(overlay);
+  tracker = new SessionTracker(overlay, (id) => stateController.onCharacterRemoved(id));
+  stateController.setSessionTracker(tracker);
 
   // Spawn characters for any CC tabs already open when the extension activates
   tracker.scanExisting();

@@ -6,7 +6,12 @@ export class Animator {
   private _ctx: CanvasRenderingContext2D;
   private _characters: Map<string, Character> = new Map();
   private _exitingCharacters: Map<string, Character> = new Map();
-  private _bubbles: Map<string, { message: string; quip: string; attempt: number }> = new Map();
+  private _bubbles: Map<string, {
+    message: string;
+    quip: string;
+    attempt: number;
+    bounds: { x: number; y: number; w: number; h: number };
+  }> = new Map();
   private _spriteSheet: HTMLImageElement;
   private _spriteLoaded = false;
   private _lastTimestamp = 0;
@@ -81,7 +86,11 @@ export class Animator {
   }
 
   public showThoughtBubble(id: string, message: string, quip: string, attempt: number): void {
-    this._bubbles.set(id, { message, quip, attempt });
+    const char = this._characters.get(id);
+    const bounds = char
+      ? this._computeBubbleBounds(char, message, quip)
+      : { x: 0, y: 0, w: 0, h: 0 };
+    this._bubbles.set(id, { message, quip, attempt, bounds });
   }
 
   public hideThoughtBubble(id: string): void {
@@ -89,10 +98,9 @@ export class Animator {
   }
 
   public hitTestBubble(x: number, y: number): string | null {
-    for (const [id] of this._bubbles) {
-      const char = this._characters.get(id);
-      if (!char) continue;
-      const bounds = this._getBubbleBounds(char);
+    for (const [id, bubble] of this._bubbles) {
+      if (!this._characters.get(id)) continue;
+      const bounds = bubble.bounds;
       if (x >= bounds.x && x <= bounds.x + bounds.w && y >= bounds.y && y <= bounds.y + bounds.h) {
         return id;
       }
@@ -100,17 +108,32 @@ export class Animator {
     return null;
   }
 
-  private _getBubbleBounds(char: Character): { x: number; y: number; w: number; h: number } {
+  private _computeBubbleBounds(
+    char: Character,
+    message: string,
+    quip: string
+  ): { x: number; y: number; w: number; h: number } {
     const hb = char.getHitBox();
     const cx = hb.x + hb.w / 2;
-    const bubbleW = 240;
-    const bubbleH = 52;
+    const charTopY = hb.y;
+
+    const padding = 12;
+    const lineGap = 4;
+
+    this._ctx.font = '12px system-ui, sans-serif';
+    const textW = this._ctx.measureText(message).width;
+    this._ctx.font = 'italic 11px system-ui, sans-serif';
+    const quipW = this._ctx.measureText(quip).width;
+    const contentW = Math.min(Math.max(textW, quipW), 220);
+    const bubbleW = contentW + padding * 2;
+    const bubbleH = 36 + lineGap + padding;
     const bubbleX = cx - bubbleW / 2;
-    const bubbleY = hb.y - bubbleH - 16;
+    const bubbleY = charTopY - bubbleH - 16;
     return { x: bubbleX, y: bubbleY, w: bubbleW, h: bubbleH };
   }
 
-  public get bubbles(): Map<string, { message: string; quip: string; attempt: number }> {
+
+  public get bubbles(): Map<string, { message: string; quip: string; attempt: number; bounds: { x: number; y: number; w: number; h: number } }> {
     return this._bubbles;
   }
 
@@ -198,21 +221,20 @@ export class Animator {
       char.render(this._ctx, this._spriteSheet);
     }
 
-    // Render thought bubbles above characters
+    // Render thought bubbles above characters — use bounds stored at show-time
     for (const [id, bubble] of this._bubbles) {
       const char = this._characters.get(id);
       if (!char) continue;
       const hb = char.getHitBox();
       const cx = hb.x + hb.w / 2;
-      const charTopY = hb.y;
-      this._drawThoughtBubble(this._ctx, cx, charTopY, bubble.message, bubble.quip);
+      this._drawThoughtBubble(this._ctx, bubble.bounds, cx, bubble.message, bubble.quip);
     }
   }
 
   private _drawThoughtBubble(
     ctx: CanvasRenderingContext2D,
+    bounds: { x: number; y: number; w: number; h: number },
     cx: number,
-    charTopY: number,
     text: string,
     quip: string
   ): void {
@@ -220,16 +242,8 @@ export class Animator {
     const padding = 12;
     const lineGap = 4;
 
-    // Measure text to determine bubble width
-    ctx.font = '12px system-ui, sans-serif';
-    const textW = ctx.measureText(text).width;
-    ctx.font = 'italic 11px system-ui, sans-serif';
-    const quipW = ctx.measureText(quip).width;
-    const contentW = Math.min(Math.max(textW, quipW), 220); // max 220px content
-    const bubbleW = contentW + padding * 2;
-    const bubbleH = 36 + lineGap + padding; // two lines + gap + padding
-    const bubbleX = cx - bubbleW / 2;
-    const bubbleY = charTopY - bubbleH - 16; // 16px above sprite top
+    const { x: bubbleX, y: bubbleY, w: bubbleW, h: bubbleH } = bounds;
+    const contentW = bubbleW - padding * 2;
 
     // Shadow
     ctx.shadowColor = 'rgba(0, 0, 0, 0.12)';
