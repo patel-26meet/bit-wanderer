@@ -3,7 +3,7 @@ import * as http from 'http';
 export type HookEvent =
   | { hook_event_name: 'UserPromptSubmit'; session_id: string; cwd: string }
   | { hook_event_name: 'Stop'; session_id: string; stop_hook_active: boolean; transcript_path: string; cwd: string }
-  | { hook_event_name: 'PreToolUse'; session_id: string; tool_name: string; cwd: string }
+  | { hook_event_name: 'PreToolUse'; session_id: string; tool_name: string; tool_input?: Record<string, unknown>; cwd: string }
   | { hook_event_name: 'TaskCompleted'; session_id: string; cwd: string };
 
 export class HookServer {
@@ -19,10 +19,9 @@ export class HookServer {
       req.on('end', () => {
         try {
           const event = JSON.parse(body) as HookEvent;
-          console.log(`[BW] HookServer: ${event.hook_event_name} cwd=${event.cwd}`);
           onEvent(event);
         } catch {
-          console.log(`[BW] HookServer: malformed body: ${body.slice(0, 200)}`);
+          // silently drop malformed hook body
         }
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end('{}');
@@ -36,7 +35,6 @@ export class HookServer {
       this._server.listen(port, '127.0.0.1', () => {
         const addr = this._server.address() as { port: number };
         this._port = addr.port;
-        console.log(`[BW] HookServer listening on 127.0.0.1:${this._port}`);
         resolve(this._port);
       });
     });

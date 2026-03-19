@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as cp from 'child_process';
-import { HostToWebviewMessage, CharacterSize, CharacterState, OverlayToHostMessage } from '../messages';
+import { HostToWebviewMessage, CharacterState, OverlayToHostMessage } from '../messages';
 
 export class OverlayManager {
   private _child: cp.ChildProcess | undefined;
@@ -41,7 +41,6 @@ export class OverlayManager {
       const { screen } = require('electron') as { screen: { getCursorScreenPoint(): { x: number; y: number } } };
       const pt = screen.getCursorScreenPoint();
       cursorArg = `${pt.x},${pt.y}`;
-      console.log(`[BW] OverlayManager: cursor hint at spawn = ${cursorArg}`);
     } catch {
       // Not available in some environments — overlay will fall back to its own detection
     }
@@ -52,7 +51,9 @@ export class OverlayManager {
     });
 
     let stderrBuf = '';
-    this._child.stderr?.on('data', (d) => { stderrBuf += d.toString(); });
+    this._child.stderr?.on('data', (d) => {
+      stderrBuf += (d as Buffer).toString();
+    });
 
     this._child.on('error', (err) => {
       vscode.window.showErrorMessage(`BitWanderer spawn error: ${err.message}`);
@@ -110,17 +111,14 @@ export class OverlayManager {
   }
 
   public setCharacterState(id: string, state: CharacterState): void {
-    console.log(`[BW] OverlayManager: setCharacterState ${id} → ${state} (child=${!!this._child?.stdin})`);
     this._send({ type: 'setCharacterState', id, state });
   }
 
   public showThoughtBubble(id: string, message: string, quip: string, attempt: number): void {
-    console.log(`[BW] OverlayManager: showThoughtBubble ${id} attempt=${attempt} (child=${!!this._child?.stdin})`);
     this._send({ type: 'showThoughtBubble', id, message, quip, attempt });
   }
 
   public hideThoughtBubble(id: string): void {
-    console.log(`[BW] OverlayManager: hideThoughtBubble ${id}`);
     this._send({ type: 'hideThoughtBubble', id });
   }
 

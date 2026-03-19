@@ -70,26 +70,31 @@ app.whenReady().then(() => {
   });
 
   // Re-assert always-on-top when other windows steal focus
-  setInterval(() => {
-    if (overlayWin && !overlayWin.isDestroyed()) {
+  overlayWin.on('blur', () => {
+    if (!overlayWin.isDestroyed()) {
       overlayWin.setAlwaysOnTop(true, 'screen-saver');
     }
-  }, 2000);
+  });
 
   // IPC: renderer requests selective click-through toggling.
-  // Also dynamically toggle focusable — on macOS, focusable:false prevents mousedown/click
-  // from being delivered even when setIgnoreMouseEvents(false) is set.
+  // focusable stays false permanently — on macOS a non-activating panel (focusable:false)
+  // still receives mousedown via setIgnoreMouseEvents(false), but never steals keyboard
+  // focus from VSCode. Previously toggling focusable=true caused the overlay to become
+  // the key window on click, preventing VSCode from receiving the subsequent focusTab command.
   ipcMain.on('set-ignore-mouse-events', (event, ignore, options) => {
     if (overlayWin && !overlayWin.isDestroyed()) {
       overlayWin.setIgnoreMouseEvents(ignore, options || {});
-      // When capturing mouse events (cursor over character), allow window to receive clicks.
-      // When passing through, restore non-focusable state so we don't steal focus.
-      overlayWin.setFocusable(!ignore);
     }
   });
 
   // IPC: renderer reports a character was clicked; forward to extension host via stdout
-  ipcMain.on('character-clicked', (event, id) => {
+  ipcMain.on('character-clicked', (_event, id) => {
+    if (overlayWin && !overlayWin.isDestroyed()) {
+      // Restore click-through immediately so: (a) the pending mouseup passes through
+      // to VSCode harmlessly rather than being swallowed, and (b) the user can interact
+      // with the CC panel as soon as focusTab() completes.
+      overlayWin.setIgnoreMouseEvents(true, { forward: true });
+    }
     process.stdout.write(JSON.stringify({ type: 'characterClicked', id }) + '\n');
   });
 });
@@ -105,7 +110,9 @@ process.stdin.on('data', (chunk) => {
     if (!trimmed) continue;
     try {
       const msg = JSON.parse(trimmed);
-      if (!overlayWin || overlayWin.isDestroyed()) continue;
+      if (!overlayWin || overlayWin.isDestroyed()) {
+        continue;
+      }
       if (msg.type === '_show') {
         overlayWin.show();
       } else if (msg.type === '_hide') {

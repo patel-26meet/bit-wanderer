@@ -27,7 +27,6 @@ window.addEventListener('resize', resizeCanvas);
 
 // Receive sprite path from extension host, then start animation
 ipcRenderer.on('bw-init', (_event, spritePath: unknown) => {
-  console.log('[BW/renderer] bw-init received, starting animator');
   animator = new Animator(canvas, ctx, spritePath as string);
   resizeCanvas();
   animator.start();
@@ -36,7 +35,6 @@ ipcRenderer.on('bw-init', (_event, spritePath: unknown) => {
 // Receive character commands from extension host
 ipcRenderer.on('bw-msg', (_event, data: unknown) => {
   const msg = data as HostToWebviewMessage;
-  console.log(`[BW/renderer] bw-msg: ${msg.type} animator=${!!animator}`);
   if (!animator) {
     return;
   }
@@ -54,15 +52,12 @@ ipcRenderer.on('bw-msg', (_event, data: unknown) => {
       animator.setEnabled(msg.enabled);
       break;
     case 'setCharacterState':
-      console.log(`[BW/renderer] setCharacterState ${msg.id} → ${(msg as { state: string }).state}`);
       animator.setCharacterState(msg.id, msg.state);
       break;
     case 'showThoughtBubble':
-      console.log(`[BW/renderer] showThoughtBubble ${msg.id}`);
       animator.showThoughtBubble(msg.id, msg.message, msg.quip, msg.attempt);
       break;
     case 'hideThoughtBubble':
-      console.log(`[BW/renderer] hideThoughtBubble ${msg.id}`);
       animator.hideThoughtBubble(msg.id);
       break;
     default: {
@@ -118,9 +113,7 @@ canvas.addEventListener('mousedown', (e: MouseEvent) => {
   const bubbleId = animator?.hitTestBubble(e.clientX, e.clientY) ?? null;
   const spriteId = animator?.hitTest(e.clientX, e.clientY) ?? null;
   const id = bubbleId ?? spriteId;
-  console.log(`[BW/renderer] mousedown x=${e.clientX} y=${e.clientY} bubbleHit=${bubbleId} spriteHit=${spriteId}`);
   if (id && !_clickPending) {
-    console.log(`[BW/renderer] sending character-clicked id=${id}`);
     // Start suppress window: while _clickPending=true, mousemove will NOT restore
     // transparency if the cursor is still over the hit area, so the overlay stays
     // in capture mode. This prevents the pending mouseup from falling through to

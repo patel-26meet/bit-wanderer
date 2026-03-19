@@ -133,19 +133,15 @@ export class WindowCoordinator {
       });
     });
 
-    this._ipcServer.listen(this._ipcPath, () => {
-      console.log('[BW] WindowCoordinator: IPC server listening on', this._ipcPath);
-    });
+    this._ipcServer.listen(this._ipcPath);
   }
 
   private _becomePrimary(): void {
     this._role = 'primary';
-    console.log('[BW] WindowCoordinator: became PRIMARY on port', this._hookPort);
   }
 
   private _becomeSecondary(): void {
     this._role = 'secondary';
-    console.log('[BW] WindowCoordinator: became SECONDARY (port', this._hookPort, 'in use)');
   }
 
   /**
@@ -206,8 +202,8 @@ export class WindowCoordinator {
       socket.write(JSON.stringify(msg) + '\n');
       socket.end();
     });
-    socket.on('error', (err: Error) => {
-      console.log('[BW] WindowCoordinator: IPC send failed to ' + ipcPath + ': ' + err.message);
+    socket.on('error', (_err: Error) => {
+      // silently drop — remote window may have closed
     });
   }
 
@@ -239,13 +235,8 @@ export class WindowCoordinator {
 
             // Only trigger if we knew about this window (real window, not stale parse)
             if (this._knownRegistryIds.has(deletedWindowId)) {
-              console.log(
-                '[BW] WindowCoordinator: registry entry removed for',
-                deletedWindowId,
-                '— attempting failover',
-              );
-              this.attemptFailover().catch((err: Error) => {
-                console.log('[BW] WindowCoordinator: failover error:', err.message);
+              this.attemptFailover().catch((_err: Error) => {
+                // failover attempt failed — remain secondary
               });
             }
           }
@@ -256,9 +247,8 @@ export class WindowCoordinator {
         this._knownRegistryIds = new Set(this._cachedEntries.map((e) => e.windowId));
         this._cacheIsDirty = false;
       });
-    } catch (err: unknown) {
-      const nodeErr = err as Error;
-      console.log('[BW] WindowCoordinator: fs.watch failed:', nodeErr.message);
+    } catch {
+      // fs.watch not available in this environment — routing table won't auto-refresh
     }
   }
 
@@ -326,6 +316,5 @@ export class WindowCoordinator {
     }
     removeRegistryEntry(this._windowId);
     this._registryWatcher?.close();
-    console.log('[BW] WindowCoordinator: disposed');
   }
 }
