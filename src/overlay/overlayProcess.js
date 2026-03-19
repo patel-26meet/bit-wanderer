@@ -15,7 +15,9 @@ const extensionPath = process.argv[2];
 let overlayWin = null;
 
 app.whenReady().then(() => {
-  const { workArea } = screen.getPrimaryDisplay();
+  // Target the display the cursor is on at launch — matches whichever window just opened
+  const cursorPos = screen.getCursorScreenPoint();
+  const { workArea } = screen.getDisplayNearestPoint(cursorPos);
 
   overlayWin = new BrowserWindow({
     x: workArea.x,

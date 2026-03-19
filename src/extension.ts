@@ -94,13 +94,21 @@ class SessionTracker {
   public handleTabChange(_event: vscode.TabChangeEvent): void { this._sync(); }
 
   public focusTab(_id: string): void {
+    const FOCUS_COMMANDS: Record<number, string> = {
+      1: 'workbench.action.focusFirstEditorGroup',
+      2: 'workbench.action.focusSecondEditorGroup',
+      3: 'workbench.action.focusThirdEditorGroup',
+      4: 'workbench.action.focusFourthEditorGroup',
+      5: 'workbench.action.focusFifthEditorGroup',
+      6: 'workbench.action.focusSixthEditorGroup',
+      7: 'workbench.action.focusSeventhEditorGroup',
+      8: 'workbench.action.focusEighthEditorGroup',
+    };
     for (const group of vscode.window.tabGroups.all) {
       for (const tab of group.tabs) {
         if (isClaudeCodeTab(tab)) {
-          vscode.commands.executeCommand(
-            'workbench.action.focusNthEditorGroup',
-            (group.viewColumn ?? 1) - 1
-          );
+          const cmd = FOCUS_COMMANDS[group.viewColumn ?? 1];
+          if (cmd) { vscode.commands.executeCommand(cmd); }
           return;
         }
       }

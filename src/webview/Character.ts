@@ -24,8 +24,9 @@ export class Character {
 
   // Animation: 8 fps for pixel art feel
   private static readonly FRAME_DURATION = 125; // ms per frame
-  private static readonly BASE_SPEED = 30; // pixels per second
+  private static readonly BASE_SPEED = 30; // pixels per second (wandering)
   private static readonly SPEED_VARIANCE = 15;
+  private static readonly ENTER_EXIT_SPEED = 200; // pixels per second (walk-in/walk-out)
 
   private static readonly STATE_SPEED_MULT: Record<CharacterState, number> = {
     'idle': 0.4,
@@ -59,7 +60,7 @@ export class Character {
       const baseAngle = Math.atan2(canvasHeight / 2 - y, canvasWidth / 2 - x);
       const arc = (Math.random() - 0.5) * (Math.PI / 3); // ±30°
       const angle = baseAngle + arc;
-      const speed = Character.BASE_SPEED + (Math.random() - 0.5) * Character.SPEED_VARIANCE * 2;
+      const speed = Character.ENTER_EXIT_SPEED;
       this._vx = Math.cos(angle) * speed;
       this._vy = Math.sin(angle) * speed;
       this._facingLeft = this._vx < 0;
@@ -108,13 +109,13 @@ export class Character {
     const toBottom = canvasHeight - this.y - this._size;
     const minDist = Math.min(toLeft, toRight, toTop, toBottom);
     if (minDist === toLeft) {
-      this._vx = -Character.BASE_SPEED; this._vy = 0;
+      this._vx = -Character.ENTER_EXIT_SPEED; this._vy = 0;
     } else if (minDist === toRight) {
-      this._vx = Character.BASE_SPEED; this._vy = 0;
+      this._vx = Character.ENTER_EXIT_SPEED; this._vy = 0;
     } else if (minDist === toTop) {
-      this._vx = 0; this._vy = -Character.BASE_SPEED;
+      this._vx = 0; this._vy = -Character.ENTER_EXIT_SPEED;
     } else {
-      this._vx = 0; this._vy = Character.BASE_SPEED;
+      this._vx = 0; this._vy = Character.ENTER_EXIT_SPEED;
     }
     this._facingLeft = this._vx < 0;
   }
