@@ -291,6 +291,7 @@ class StateController {
     this._attempts.delete(charId);
     this._overlay.hideThoughtBubble(charId);
     if (this._states.get(charId) !== 'thinking') {
+      console.log(`[BW] StateController: ${charId} → thinking`);
       this._states.set(charId, 'thinking');
       this._overlay.setCharacterState(charId, 'thinking');
     }
@@ -321,12 +322,17 @@ class StateController {
     this._clearBubbleDismiss(charId);
     this._clearRenotify(charId);
     this._attempts.delete(charId);
-    this._overlay.hideThoughtBubble(charId);
+    console.log(`[BW] StateController: ${charId} → celebrating`);
     this._states.set(charId, 'celebrating');
     this._overlay.setCharacterState(charId, 'celebrating');
+    // Show a brief celebration bubble for the duration
+    const celebQuips = ['nailed it!', 'task complete!', "we did it!", 'mission accomplished!', 'let\'s gooo!'];
+    const quip = celebQuips[Math.floor(Math.random() * celebQuips.length)];
+    this._overlay.showThoughtBubble(charId, 'Task complete ✓', quip, 0);
     // Auto-return to idle after CELEBRATION_MS
     this._celebrationTimers.set(charId, setTimeout(() => {
       this._celebrationTimers.delete(charId);
+      this._overlay.hideThoughtBubble(charId);
       this._states.set(charId, 'idle');
       this._overlay.setCharacterState(charId, 'idle');
     }, StateController.CELEBRATION_MS));
@@ -353,6 +359,7 @@ class StateController {
   }
 
   private async _setNeedsInput(charId: string): Promise<void> {
+    console.log(`[BW] StateController: ${charId} → needs-input`);
     this._states.set(charId, 'needs-input');
     this._overlay.setCharacterState(charId, 'needs-input');
 
@@ -377,6 +384,7 @@ class StateController {
 
   private _showBubble(charId: string, message: string, attempt: number, duration: number): void {
     const quip = pickQuip(attempt);
+    console.log(`[BW] StateController: showBubble ${charId} attempt=${attempt} quip="${quip}"`);
     this._overlay.showThoughtBubble(charId, message, quip, attempt);
 
     // Auto-dismiss after duration
@@ -544,6 +552,13 @@ export function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(
     vscode.commands.registerCommand('bitwanderer.toggle', () => {
       overlay.toggle();
+    })
+  );
+
+  context.subscriptions.push(
+    vscode.commands.registerCommand('bitwanderer.reattachOverlay', () => {
+      overlay.reattachToCurrentDisplay();
+      vscode.window.showInformationMessage('BitWanderer: overlay moved to current display.');
     })
   );
 

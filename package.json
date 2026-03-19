@@ -23,6 +23,10 @@
       {
         "command": "bitwanderer.setupHooks",
         "title": "BitWanderer: Setup Claude Code Hooks"
+      },
+      {
+        "command": "bitwanderer.reattachOverlay",
+        "title": "BitWanderer: Reattach Overlay to This Display"
       }
     ],
     "configuration": {

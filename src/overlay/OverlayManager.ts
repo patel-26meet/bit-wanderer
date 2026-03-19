@@ -32,7 +32,21 @@ export class OverlayManager {
     const env = { ...process.env };
     delete env['ELECTRON_RUN_AS_NODE'];
 
-    this._child = cp.spawn(electronBin, [overlayScript, this._extensionPath], {
+    // Pass cursor position at spawn time so the overlay lands on the correct display.
+    // The extension host fires this earlier than app.whenReady() in the child, making
+    // it a better signal for which VSCode window the user is interacting with.
+    let cursorArg = '';
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { screen } = require('electron') as { screen: { getCursorScreenPoint(): { x: number; y: number } } };
+      const pt = screen.getCursorScreenPoint();
+      cursorArg = `${pt.x},${pt.y}`;
+      console.log(`[BW] OverlayManager: cursor hint at spawn = ${cursorArg}`);
+    } catch {
+      // Not available in some environments — overlay will fall back to its own detection
+    }
+
+    this._child = cp.spawn(electronBin, [overlayScript, this._extensionPath, cursorArg], {
       stdio: ['pipe', 'pipe', 'pipe'],
       env,
     });
@@ -78,6 +92,11 @@ export class OverlayManager {
     this._send({ type: this._visible ? '_show' : '_hide' } as unknown as HostToWebviewMessage);
   }
 
+  /** Move the overlay window to the display the cursor is currently on. */
+  public reattachToCurrentDisplay(): void {
+    this._send({ type: '_reattach' } as unknown as HostToWebviewMessage);
+  }
+
   public postMessage(msg: HostToWebviewMessage): void {
     this._send(msg);
   }
@@ -91,14 +110,17 @@ export class OverlayManager {
   }
 
   public setCharacterState(id: string, state: CharacterState): void {
+    console.log(`[BW] OverlayManager: setCharacterState ${id} → ${state} (child=${!!this._child?.stdin})`);
     this._send({ type: 'setCharacterState', id, state });
   }
 
   public showThoughtBubble(id: string, message: string, quip: string, attempt: number): void {
+    console.log(`[BW] OverlayManager: showThoughtBubble ${id} attempt=${attempt} (child=${!!this._child?.stdin})`);
     this._send({ type: 'showThoughtBubble', id, message, quip, attempt });
   }
 
   public hideThoughtBubble(id: string): void {
+    console.log(`[BW] OverlayManager: hideThoughtBubble ${id}`);
     this._send({ type: 'hideThoughtBubble', id });
   }
 

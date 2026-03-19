@@ -30,9 +30,9 @@ export class Character {
 
   private static readonly STATE_SPEED_MULT: Record<CharacterState, number> = {
     'idle': 0.4,
-    'thinking': 1.8,
+    'thinking': 3.5,
     'needs-input': 0.0,
-    'celebrating': 0.0,
+    'celebrating': 2.5,
   };
 
   constructor(
@@ -81,9 +81,16 @@ export class Character {
 
   public setState(state: CharacterState): void {
     this._state = state;
-    if (state === 'needs-input' || state === 'celebrating') {
+    if (state === 'needs-input') {
       this._vx = 0;
       this._vy = 0;
+    } else if (state === 'celebrating') {
+      // Burst in a random direction — speed mult 2.5x will amplify this
+      const angle = Math.random() * Math.PI * 2;
+      const speed = Character.BASE_SPEED + (Math.random() - 0.5) * Character.SPEED_VARIANCE * 2;
+      this._vx = Math.cos(angle) * speed;
+      this._vy = Math.sin(angle) * speed;
+      this._facingLeft = this._vx < 0;
     }
   }
 

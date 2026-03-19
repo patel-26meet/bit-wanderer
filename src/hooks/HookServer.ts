@@ -19,9 +19,10 @@ export class HookServer {
       req.on('end', () => {
         try {
           const event = JSON.parse(body) as HookEvent;
+          console.log(`[BW] HookServer: ${event.hook_event_name} cwd=${event.cwd}`);
           onEvent(event);
         } catch {
-          // Silently ignore malformed bodies
+          console.log(`[BW] HookServer: malformed body: ${body.slice(0, 200)}`);
         }
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end('{}');

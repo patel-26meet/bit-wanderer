@@ -76,17 +76,12 @@ canvas.addEventListener('mousemove', (e: MouseEvent) => {
   }
 });
 
-// Click handler: check thought bubble hit first (same action: focus CC tab), then character sprite.
-canvas.addEventListener('click', (e: MouseEvent) => {
-  // Check thought bubble hit first — same action (focus CC tab)
-  const bubbleHitId = animator?.hitTestBubble(e.clientX, e.clientY) ?? null;
-  if (bubbleHitId) {
-    ipcRenderer.send('character-clicked', bubbleHitId);
-    return;
-  }
-  // Then character sprite
-  const hitId = animator?.hitTest(e.clientX, e.clientY) ?? null;
-  if (hitId) {
-    ipcRenderer.send('character-clicked', hitId);
+// Mousedown handler: focus the CC tab when clicking a character sprite or thought bubble.
+// Using mousedown (not click) — on macOS, mousedown is delivered reliably to the renderer
+// once setIgnoreMouseEvents(false) + setFocusable(true) are in effect (set by mousemove above).
+canvas.addEventListener('mousedown', (e: MouseEvent) => {
+  const id = animator?.hitTestBubble(e.clientX, e.clientY) ?? animator?.hitTest(e.clientX, e.clientY) ?? null;
+  if (id) {
+    ipcRenderer.send('character-clicked', id);
   }
 });
