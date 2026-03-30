@@ -8,7 +8,6 @@ import {
   WindowRegistryEntry,
   getWindowId,
   getIpcPath,
-  getRegistryFilePath,
   writeRegistryEntry,
   removeRegistryEntry,
   readAllRegistryEntries,
@@ -163,10 +162,20 @@ export class WindowCoordinator {
       this._cacheIsDirty = false;
     }
 
-    const target = findWindowForCwd(event.cwd, this._cachedEntries);
+    let target = findWindowForCwd(event.cwd, this._cachedEntries);
 
-    if (target === null || target.windowId === this._windowId) {
-      // No match or this window is the target — deliver locally
+    if (target === null) {
+      // No workspace-specific match — fall back to a catch-all window (one with no
+      // workspace folders open). If none exists, drop the event so unrelated sessions
+      // from other projects don't pollute an unrelated window.
+      target = this._cachedEntries.find((e) => e.workspacePaths.length === 0) ?? null;
+    }
+
+    if (target === null) {
+      return;
+    }
+
+    if (target.windowId === this._windowId) {
       this._onLocalHookEvent(event);
     } else {
       // Deliver to remote window via IPC
