@@ -10,7 +10,7 @@ export class Animator {
     message: string;
     quip: string;
     attempt: number;
-    bounds: { x: number; y: number; w: number; h: number };
+    bounds: { x: number; y: number; w: number; h: number; flipped: boolean };
   }> = new Map();
   private _spriteSheet: HTMLImageElement;
   private _spriteLoaded = false;
@@ -90,7 +90,7 @@ export class Animator {
     const char = this._characters.get(id);
     const bounds = char
       ? this._computeBubbleBounds(char, message, quip)
-      : { x: 0, y: 0, w: 0, h: 0 };
+      : { x: 0, y: 0, w: 0, h: 0, flipped: false };
     this._bubbles.set(id, { message, quip, attempt, bounds });
   }
 
@@ -101,8 +101,8 @@ export class Animator {
   public hitTestBubble(x: number, y: number): string | null {
     for (const [id, bubble] of this._bubbles) {
       if (!this._characters.get(id)) continue;
-      const bounds = bubble.bounds;
-      if (x >= bounds.x && x <= bounds.x + bounds.w && y >= bounds.y && y <= bounds.y + bounds.h) {
+      const { x: bx, y: by, w: bw, h: bh } = bubble.bounds;
+      if (x >= bx && x <= bx + bw && y >= by && y <= by + bh) {
         return id;
       }
     }
@@ -113,10 +113,9 @@ export class Animator {
     char: Character,
     message: string,
     quip: string
-  ): { x: number; y: number; w: number; h: number } {
+  ): { x: number; y: number; w: number; h: number; flipped: boolean } {
     const hb = char.getHitBox();
     const cx = hb.x + hb.w / 2;
-    const charTopY = hb.y;
 
     const padding = 12;
     const lineGap = 4;
@@ -129,12 +128,18 @@ export class Animator {
     const bubbleW = contentW + padding * 2;
     const bubbleH = 36 + lineGap + padding;
     const bubbleX = cx - bubbleW / 2;
-    const bubbleY = charTopY - bubbleH - 16;
-    return { x: bubbleX, y: bubbleY, w: bubbleW, h: bubbleH };
+    const bubbleYAbove = hb.y - bubbleH - 16;  // normal: above character
+
+    if (bubbleYAbove < 0) {
+      // Flip: place below character — 8px below sprite bottom
+      const bubbleYBelow = hb.y + hb.h + 8;
+      return { x: bubbleX, y: bubbleYBelow, w: bubbleW, h: bubbleH, flipped: true };
+    }
+    return { x: bubbleX, y: bubbleYAbove, w: bubbleW, h: bubbleH, flipped: false };
   }
 
 
-  public get bubbles(): Map<string, { message: string; quip: string; attempt: number; bounds: { x: number; y: number; w: number; h: number } }> {
+  public get bubbles(): Map<string, { message: string; quip: string; attempt: number; bounds: { x: number; y: number; w: number; h: number; flipped: boolean } }> {
     return this._bubbles;
   }
 
@@ -296,7 +301,7 @@ export class Animator {
       char.render(this._ctx, this._spriteSheet);
     }
 
-    // Render thought bubbles above characters — use bounds stored at show-time
+    // Render thought bubbles — use bounds stored at show-time (includes flip flag)
     for (const [id, bubble] of this._bubbles) {
       const char = this._characters.get(id);
       if (!char) continue;
@@ -308,7 +313,7 @@ export class Animator {
 
   private _drawThoughtBubble(
     ctx: CanvasRenderingContext2D,
-    bounds: { x: number; y: number; w: number; h: number },
+    bounds: { x: number; y: number; w: number; h: number; flipped: boolean },
     cx: number,
     text: string,
     quip: string
@@ -317,7 +322,7 @@ export class Animator {
     const padding = 12;
     const lineGap = 4;
 
-    const { x: bubbleX, y: bubbleY, w: bubbleW, h: bubbleH } = bounds;
+    const { x: bubbleX, y: bubbleY, w: bubbleW, h: bubbleH, flipped } = bounds;
     const contentW = bubbleW - padding * 2;
 
     // Shadow
@@ -337,11 +342,19 @@ export class Animator {
     ctx.lineWidth = 1;
     ctx.stroke();
 
-    // Small triangle tail pointing down toward character
+    // Triangle tail — points down toward character (normal) or up toward character (flipped)
     ctx.beginPath();
-    ctx.moveTo(cx - 6, bubbleY + bubbleH);
-    ctx.lineTo(cx, bubbleY + bubbleH + 8);
-    ctx.lineTo(cx + 6, bubbleY + bubbleH);
+    if (flipped) {
+      // Bubble is below character — tail points UP toward character
+      ctx.moveTo(cx - 6, bubbleY);
+      ctx.lineTo(cx, bubbleY - 8);
+      ctx.lineTo(cx + 6, bubbleY);
+    } else {
+      // Bubble is above character — tail points DOWN toward character
+      ctx.moveTo(cx - 6, bubbleY + bubbleH);
+      ctx.lineTo(cx, bubbleY + bubbleH + 8);
+      ctx.lineTo(cx + 6, bubbleY + bubbleH);
+    }
     ctx.closePath();
     ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
     ctx.fill();
