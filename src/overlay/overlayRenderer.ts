@@ -61,7 +61,8 @@ ipcRenderer.on('bw-msg', (_event, data: unknown) => {
       animator.hideThoughtBubble(msg.id);
       break;
     case 'setSurfaces':
-      // TODO(05-02): wire surface layout to Animator when Plan 02 implements it
+      console.log(`[BW/renderer] setSurfaces terminalOpen=${msg.layout.terminalOpen}`);
+      animator.setSurfaces(msg.layout);
       break;
     default: {
       const _exhaustive: never = msg;

@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as cp from 'child_process';
-import { HostToWebviewMessage, CharacterState, OverlayToHostMessage } from '../messages';
+import { HostToWebviewMessage, CharacterState, OverlayToHostMessage, SurfaceLayout } from '../messages';
 
 export class OverlayManager {
   private _child: cp.ChildProcess | undefined;
@@ -128,6 +128,10 @@ export class OverlayManager {
 
   public hideThoughtBubble(id: string): void {
     this._send({ type: 'hideThoughtBubble', id });
+  }
+
+  public sendSurfaceLayout(layout: SurfaceLayout): void {
+    this._send({ type: 'setSurfaces', layout });
   }
 
   private _send(msg: HostToWebviewMessage): void {

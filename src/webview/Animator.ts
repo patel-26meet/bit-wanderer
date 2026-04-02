@@ -1,5 +1,5 @@
 import { Character } from './Character';
-import { CharacterSize, CharacterState } from '../messages';
+import { CHARACTER_SIZES, CharacterSize, CharacterState, Surface, SurfaceLayout } from '../messages';
 
 export class Animator {
   private _canvas: HTMLCanvasElement;
@@ -18,6 +18,7 @@ export class Animator {
   private _animationId: number | null = null;
   private _enabled = true;
   private _currentSize: CharacterSize = 'medium';
+  private _surfaces: Surface[] = [];
 
   constructor(canvas: HTMLCanvasElement, ctx: CanvasRenderingContext2D, spriteSheetSrc: string) {
     this._canvas = canvas;
@@ -174,11 +175,67 @@ export class Animator {
     }
   }
 
+  public setSurfaces(layout: SurfaceLayout): void {
+    const spriteSize = CHARACTER_SIZES[this._currentSize];
+    const surfaces: Surface[] = [];
+
+    // Bottom of screen — characters walk along the very bottom
+    surfaces.push({
+      kind: 'horizontal',
+      y: layout.canvasHeight - spriteSize,
+      xMin: 0,
+      xMax: layout.canvasWidth,
+    });
+
+    // Tab bar top surface — characters walk on top of the tab bar
+    surfaces.push({
+      kind: 'horizontal',
+      y: layout.tabBarY,
+      xMin: 0,
+      xMax: layout.canvasWidth,
+    });
+
+    // Terminal panel top surface (only if terminal is open)
+    if (layout.terminalOpen) {
+      surfaces.push({
+        kind: 'horizontal',
+        y: layout.terminalTopY - spriteSize,
+        xMin: 0,
+        xMax: layout.canvasWidth,
+      });
+    }
+
+    // Left wall
+    surfaces.push({
+      kind: 'vertical-left',
+      x: 0,
+      yMin: layout.tabBarY,
+      yMax: layout.canvasHeight,
+    });
+
+    // Right wall
+    surfaces.push({
+      kind: 'vertical-right',
+      x: layout.canvasWidth - spriteSize,
+      yMin: layout.tabBarY,
+      yMax: layout.canvasHeight,
+    });
+
+    this._surfaces = surfaces;
+
+    // Reassign existing wandering characters to surfaces
+    for (const char of this._characters.values()) {
+      if (char.mode === 'wandering') {
+        char.assignToSurface(surfaces);
+      }
+    }
+  }
+
   public onResize(): void {
     const w = this._logicalWidth;
     const h = this._logicalHeight;
     for (const char of this._characters.values()) {
-      char.clampToBounds(w, h);
+      char.clampToBounds(w, h, this._surfaces);
     }
     // Note: do NOT clamp exiting characters — let them walk off-screen naturally
   }
@@ -199,10 +256,28 @@ export class Animator {
     const w = this._logicalWidth;
     const h = this._logicalHeight;
     for (const char of this._characters.values()) {
-      char.update(deltaMs, w, h);
+      char.update(deltaMs, w, h, this._surfaces);
     }
     for (const char of this._exitingCharacters.values()) {
-      char.update(deltaMs, w, h);
+      char.update(deltaMs, w, h);  // exiting chars don't need surfaces
+    }
+
+    // Pairwise collision: characters on the same surface bounce off each other
+    const activeChars = Array.from(this._characters.values()).filter(c => c.mode === 'wandering');
+    for (let i = 0; i < activeChars.length; i++) {
+      for (let j = i + 1; j < activeChars.length; j++) {
+        const a = activeChars[i];
+        const b = activeChars[j];
+        const aSize = a.renderSize;
+        const bSize = b.renderSize;
+        const dx = Math.abs(a.x - b.x);
+        const dy = Math.abs(a.y - b.y);
+        if (dx < Math.max(aSize, bSize) && dy < Math.max(aSize, bSize) * 0.5) {
+          // Collision — reverse both characters' velocities
+          a.reverseVelocity();
+          b.reverseVelocity();
+        }
+      }
     }
   }
 

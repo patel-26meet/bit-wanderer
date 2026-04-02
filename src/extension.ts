@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import * as fs from 'fs';
 import { OverlayManager } from './overlay/OverlayManager';
-import { CharacterSize, CharacterState } from './messages';
+import { CharacterSize, CharacterState, SurfaceLayout } from './messages';
 import { HookServer, HookEvent } from './hooks/HookServer';
 import { WindowCoordinator } from './hooks/WindowCoordinator';
 
@@ -90,6 +90,18 @@ class SessionTracker {
 
   public getFirstCharacterId(): string | undefined {
     return this._ids[0];
+  }
+
+  public getActiveCharacterId(): string | undefined {
+    for (const group of vscode.window.tabGroups.all) {
+      for (const tab of group.tabs) {
+        if (tab.isActive && isClaudeCodeTab(tab)) {
+          const col = tab.group.viewColumn;
+          if (col !== undefined) { return this._colToId.get(col); }
+        }
+      }
+    }
+    return undefined;
   }
 
   public getCharacterByColumn(col: number): string | undefined {
@@ -261,8 +273,8 @@ class StateController {
   private _overlay: OverlayManager;
   private _tracker: SessionTracker | undefined;
 
-  // Map cwd -> character id (resolved on first hook event per session)
-  private _cwdToCharId: Map<string, string> = new Map();
+  // Map session_id -> character id (resolved on first hook event per session)
+  private _sessionToCharId: Map<string, string> = new Map();
 
   // character id -> debounce timer (thinking -> idle transition)
   private _debounceTimers: Map<string, NodeJS.Timeout> = new Map();
@@ -306,7 +318,7 @@ class StateController {
   }
 
   public onHookEvent(event: HookEvent): void {
-    const charId = this._resolveCharId(event.cwd);
+    const charId = this._resolveCharId(event.session_id);
     if (!charId) {
       return;
     }
@@ -554,21 +566,23 @@ class StateController {
   }
 
   /**
-   * Resolve cwd from hook event to a character ID.
-   * Falls back to the first tracked character (common case: one workspace, one CC session).
+   * Resolve session_id from hook event to a character ID.
+   * On first event for a session, maps to the currently active CC tab's character
+   * so that multiple sessions in the same workspace get distinct characters.
    */
-  private _resolveCharId(cwd: string): string | undefined {
+  private _resolveCharId(sessionId: string): string | undefined {
     if (!this._tracker) { return undefined; }
 
     // Check cache first
-    const cached = this._cwdToCharId.get(cwd);
+    const cached = this._sessionToCharId.get(sessionId);
     if (cached && this._tracker.hasCharacter(cached)) {
       return cached;
     }
 
-    const charId = this._tracker.getFirstCharacterId();
+    // New session: prefer the active CC tab, fall back to first character
+    const charId = this._tracker.getActiveCharacterId() ?? this._tracker.getFirstCharacterId();
     if (charId) {
-      this._cwdToCharId.set(cwd, charId);
+      this._sessionToCharId.set(sessionId, charId);
       return charId;
     }
     return undefined;
@@ -585,9 +599,9 @@ class StateController {
     this._bubbleGen.delete(charId);
     this._lastTranscriptPath.delete(charId);
     this._states.delete(charId);
-    // Clean cwd cache entries pointing to this character
-    for (const [cwd, id] of this._cwdToCharId) {
-      if (id === charId) { this._cwdToCharId.delete(cwd); }
+    // Clean session cache entries pointing to this character
+    for (const [sessionId, id] of this._sessionToCharId) {
+      if (id === charId) { this._sessionToCharId.delete(sessionId); }
     }
   }
 
@@ -601,6 +615,31 @@ class StateController {
     this._renotifyTimers.clear();
     this._bubbleDismissTimers.clear();
   }
+}
+
+// --- Surface Layout -----------------------------------------------------------
+
+function computeSurfaceLayout(displayBounds: { width: number; height: number }): SurfaceLayout {
+  const canvasWidth = displayBounds.width;
+  const canvasHeight = displayBounds.height;
+
+  const TAB_BAR_HEIGHT = 35; // VSCode default --tab-height CSS variable
+
+  // Detect compact density mode
+  const density = vscode.workspace.getConfiguration('window').get<string>('density.editorTabHeight');
+  const tabBarHeight = density === 'compact' ? 22 : TAB_BAR_HEIGHT;
+
+  // Terminal detection: use activeTerminal as proxy for panel visibility
+  const terminalOpen = vscode.window.activeTerminal != null;
+
+  return {
+    canvasWidth,
+    canvasHeight,
+    tabBarY: tabBarHeight,
+    tabBarHeight,
+    terminalTopY: canvasHeight - 200, // default terminal height estimate
+    terminalOpen,
+  };
 }
 
 // --- Activation ---------------------------------------------------------------
@@ -620,6 +659,13 @@ export function activate(context: vscode.ExtensionContext) {
   );
 
   overlay.create();
+
+  // Send initial surface layout after a short delay (overlay needs to init first)
+  setTimeout(() => {
+    if (tracker) {
+      overlay.sendSurfaceLayout(computeSurfaceLayout(tracker['_displayBounds']));
+    }
+  }, 500);
 
   const stateController = new StateController(overlay);
   tracker = new SessionTracker(overlay, (id) => stateController.onCharacterRemoved(id));
@@ -702,6 +748,18 @@ export function activate(context: vscode.ExtensionContext) {
         const config = vscode.workspace.getConfiguration('bitwanderer');
         const size = config.get<CharacterSize>('characterSize', 'medium');
         overlay.postMessage({ type: 'updateSettings', characterSize: size });
+      }
+      if (e.affectsConfiguration('window.density.editorTabHeight') && tracker) {
+        overlay.sendSurfaceLayout(computeSurfaceLayout(tracker['_displayBounds']));
+      }
+    })
+  );
+
+  // Terminal open/close changes the set of active surfaces — resend layout
+  context.subscriptions.push(
+    vscode.window.onDidChangeActiveTerminal(() => {
+      if (tracker) {
+        overlay.sendSurfaceLayout(computeSurfaceLayout(tracker['_displayBounds']));
       }
     })
   );
