@@ -64,6 +64,9 @@ window.addEventListener('message', (event) => {
     case 'hideThoughtBubble':
       animator.hideThoughtBubble(msg.id);
       break;
+    case 'setSurfaces':
+      // TODO(05-02): wire surface layout to Animator when Plan 02 implements it
+      break;
     default: {
       const _exhaustive: never = msg;
       void _exhaustive;

@@ -1,3 +1,5 @@
+import { CharacterState } from '../messages';
+
 export interface SpriteFrame {
   sx: number; // source x on sprite sheet
   sy: number; // source y on sprite sheet
@@ -5,16 +7,35 @@ export interface SpriteFrame {
   sh: number; // source height
 }
 
-// Sprite sheet layout: 4 columns (walk frames) x 1 row, each frame 32x32
+// Sprite sheet layout: 4 columns x 3 rows, each frame 32x32
+// Row 0: walk (thinking), Row 1: idle/needs-input, Row 2: celebrate
 const FRAME_WIDTH = 32;
 const FRAME_HEIGHT = 32;
+
+// Max frame count across all rows — used by entering/exiting modes
 const FRAME_COUNT = 4;
 
-export function getFrame(frameIndex: number): SpriteFrame {
-  const col = frameIndex % FRAME_COUNT;
+export const STATE_ROW: Record<CharacterState, number> = {
+  idle:          1,
+  thinking:      0,  // walk row (character is active/moving fast)
+  'needs-input': 1,  // idle row (character is stationary)
+  celebrating:   2,
+};
+
+export const STATE_FRAME_COUNT: Record<CharacterState, number> = {
+  idle:          3,
+  thinking:      4,
+  'needs-input': 3,
+  celebrating:   4,
+};
+
+export function getFrame(frameIndex: number, state?: CharacterState): SpriteFrame {
+  const row = state ? STATE_ROW[state] : 0;  // default row 0 (walk) if no state
+  const count = state ? STATE_FRAME_COUNT[state] : FRAME_COUNT;
+  const col = frameIndex % count;
   return {
     sx: col * FRAME_WIDTH,
-    sy: 0,
+    sy: row * FRAME_HEIGHT,
     sw: FRAME_WIDTH,
     sh: FRAME_HEIGHT,
   };

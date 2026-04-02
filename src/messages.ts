@@ -10,7 +10,8 @@ export type HostToWebviewMessage =
   | { type: 'setEnabled'; enabled: boolean }
   | { type: 'setCharacterState'; id: string; state: CharacterState }
   | { type: 'showThoughtBubble'; id: string; message: string; quip: string; attempt: number }
-  | { type: 'hideThoughtBubble'; id: string };
+  | { type: 'hideThoughtBubble'; id: string }
+  | { type: 'setSurfaces'; layout: SurfaceLayout };
 
 // Webview -> Extension Host
 export type WebviewToHostMessage =
@@ -36,3 +37,26 @@ export const CHARACTER_SIZES = {
 } as const;
 
 export type CharacterSize = keyof typeof CHARACTER_SIZES;
+
+export interface SurfaceLayout {
+  canvasWidth: number;
+  canvasHeight: number;
+  tabBarY: number;       // Y where characters stand on the tab bar surface
+  tabBarHeight: number;  // height of the tab bar (used to define the surface Y)
+  terminalTopY: number;  // Y where characters stand on the terminal panel surface
+  terminalOpen: boolean; // whether terminal surface should be active
+}
+
+export type SurfaceKind = 'horizontal' | 'vertical-left' | 'vertical-right';
+
+export interface Surface {
+  kind: SurfaceKind;
+  // For horizontal surfaces: fixed Y, character walks along X
+  y?: number;
+  xMin?: number;
+  xMax?: number;
+  // For vertical surfaces: fixed X, character walks along Y
+  x?: number;
+  yMin?: number;
+  yMax?: number;
+}

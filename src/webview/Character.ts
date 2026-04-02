@@ -1,4 +1,4 @@
-import { getFrame, drawCharacter, FRAME_COUNT } from './spriteUtils';
+import { getFrame, drawCharacter, FRAME_COUNT, STATE_FRAME_COUNT, STATE_ROW } from './spriteUtils';
 import { CHARACTER_SIZES, CharacterSize, CharacterState } from '../messages';
 
 export type CharacterMode = 'entering' | 'wandering' | 'exiting';
@@ -80,6 +80,11 @@ export class Character {
   }
 
   public setState(state: CharacterState): void {
+    // Reset frame animation when the sprite row changes
+    if (STATE_ROW[state] !== STATE_ROW[this._state]) {
+      this._frameIndex = 0;
+      this._frameTimer = 0;
+    }
     this._state = state;
     if (state === 'needs-input') {
       this._vx = 0;
@@ -140,7 +145,7 @@ export class Character {
     // Advance frame animation
     this._frameTimer += deltaMs;
     if (this._frameTimer >= Character.FRAME_DURATION) {
-      this._frameIndex = (this._frameIndex + 1) % FRAME_COUNT;
+      this._frameIndex = (this._frameIndex + 1) % STATE_FRAME_COUNT[this._state];
       this._frameTimer -= Character.FRAME_DURATION;
     }
 
@@ -211,7 +216,7 @@ export class Character {
   }
 
   public render(ctx: CanvasRenderingContext2D, spriteSheet: HTMLImageElement): void {
-    const frame = getFrame(this._frameIndex);
+    const frame = getFrame(this._frameIndex, this._state);
     drawCharacter(ctx, spriteSheet, frame, this.x, this.y, this._size, this._facingLeft);
 
     // Label pill — always visible
