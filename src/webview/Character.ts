@@ -1,4 +1,4 @@
-import { getFrame, drawCharacter, FRAME_COUNT, STATE_FRAME_COUNT, STATE_ROW } from './spriteUtils';
+import { getFrame, drawCharacter, STATE_FRAME_COUNT, STATE_ROW } from './spriteUtils';
 import { CHARACTER_SIZES, CharacterSize, CharacterState, Surface } from '../messages';
 
 export type CharacterMode = 'entering' | 'wandering' | 'exiting';
@@ -20,11 +20,12 @@ export class Character {
   private _label: string = '';
   private _exitCallback: (() => void) | null = null;
 
+  private _variant: number = 0; // 0=Pink, 1=Owlet, 2=Dude
+
   // Surface-following state
   private _currentSurface: Surface | null = null;
   private _falling: boolean = false;
   private _fallVy: number = 0;  // vertical velocity during fall
-  private _fallTargetSurface: Surface | null = null;
 
   // Animation: 8 fps for pixel art feel
   private static readonly FRAME_DURATION = 125; // ms per frame
@@ -47,7 +48,8 @@ export class Character {
     label: string = '',
     mode: CharacterMode = 'wandering',
     canvasWidth: number = 1920,
-    canvasHeight: number = 1080
+    canvasHeight: number = 1080,
+    variant?: number
   ) {
     this.id = id;
     this.x = x;
@@ -55,6 +57,7 @@ export class Character {
     this._size = CHARACTER_SIZES[size];
     this._label = label;
     this._mode = mode;
+    this._variant = variant ?? Math.floor(Math.random() * 3);
 
     if (mode === 'entering') {
       // Compute angle from spawn position toward canvas center, add random ±30° arc
@@ -261,7 +264,7 @@ export class Character {
               this.y = s.y - this._size;
               this._falling = false;
               this._fallVy = 0;
-              this._fallTargetSurface = null;
+
               this._currentSurface = s;
               // Resume walking in current direction
               const speed = Character.BASE_SPEED + (Math.random() - 0.5) * Character.SPEED_VARIANCE * 2;
@@ -446,7 +449,7 @@ export class Character {
   }
 
   public render(ctx: CanvasRenderingContext2D, spriteSheet: HTMLImageElement): void {
-    const frame = getFrame(this._frameIndex, this._state);
+    const frame = getFrame(this._frameIndex, this._state, this._variant);
 
     if (
       this._currentSurface?.kind === 'vertical-left' ||

@@ -7,30 +7,40 @@ export interface SpriteFrame {
   sh: number; // source height
 }
 
-// Sprite sheet layout: 4 columns x 3 rows, each frame 32x32
-// Row 0: walk (thinking), Row 1: idle/needs-input, Row 2: celebrate
+// Sprite sheet layout: 192x288 atlas — 6 columns x 9 rows, each frame 32x32
+// 3 characters (Pink, Owlet, Dude), each with 3 animation rows (walk, idle, run)
+// Row 0/3/6: walk (thinking) — 6 frames
+// Row 1/4/7: idle/needs-input — 4 frames (cols 4-5 transparent)
+// Row 2/5/8: run/celebrate — 6 frames
 const FRAME_WIDTH = 32;
 const FRAME_HEIGHT = 32;
 
 // Max frame count across all rows — used by entering/exiting modes
-const FRAME_COUNT = 4;
+const FRAME_COUNT = 6;
 
+// Rows within a single character block (variant offset applied separately)
 export const STATE_ROW: Record<CharacterState, number> = {
   idle:          1,
-  thinking:      0,  // walk row (character is active/moving fast)
-  'needs-input': 1,  // idle row (character is stationary)
-  celebrating:   2,
+  thinking:      0,  // walk row
+  'needs-input': 1,  // idle row (stationary)
+  celebrating:   2,  // run row
 };
 
 export const STATE_FRAME_COUNT: Record<CharacterState, number> = {
-  idle:          3,
-  thinking:      4,
-  'needs-input': 3,
-  celebrating:   4,
+  idle:          4,
+  thinking:      6,
+  'needs-input': 4,
+  celebrating:   6,
 };
 
-export function getFrame(frameIndex: number, state?: CharacterState): SpriteFrame {
-  const row = state ? STATE_ROW[state] : 0;  // default row 0 (walk) if no state
+// 3 character variants: 0 = Pink Monster, 1 = Owlet Monster, 2 = Dude Monster
+export const VARIANT_COUNT = 3;
+export const ROWS_PER_VARIANT = 3;
+
+export function getFrame(frameIndex: number, state?: CharacterState, variant?: number): SpriteFrame {
+  const stateRow = state ? STATE_ROW[state] : 0;
+  const variantOffset = (variant ?? 0) * ROWS_PER_VARIANT;
+  const row = variantOffset + stateRow;
   const count = state ? STATE_FRAME_COUNT[state] : FRAME_COUNT;
   const col = frameIndex % count;
   return {
