@@ -33,7 +33,14 @@ const { PNG } = require('pngjs');
 const SRC_DIR = path.join(__dirname, '..', 'media', 'sprite-animations', 'sprite-animations-v3');
 const OUT     = path.join(__dirname, '..', 'media', 'sprite.png');
 
-const CHARACTERS  = ['dog', 'wizard', 'blob', 'pc', 'red-b'];
+// Map character name → filename (override when a better version exists)
+const CHARACTERS  = [
+  { name: 'dog',    file: 'dog.png' },
+  { name: 'wizard', file: 'wizard.png' },
+  { name: 'blob',   file: 'blob-removebg-preview.png' }, // proper transparency from remove.bg
+  { name: 'pc',     file: 'pc.png' },
+  { name: 'red-b',  file: 'red-b.png' },
+];
 const SRC_COLS    = 8;
 const SRC_ROWS    = 11;
 const OUT_FRAME   = 64;
@@ -174,20 +181,25 @@ async function main() {
   const atlasBuf = Buffer.alloc(ATLAS_W * ATLAS_H * 4, 0); // start fully transparent
 
   for (let vi = 0; vi < CHARACTERS.length; vi++) {
-    const name = CHARACTERS[vi];
-    const srcPath = path.join(SRC_DIR, `${name}.png`);
-    console.log(`\nProcessing ${name}.png...`);
+    const { name, file } = CHARACTERS[vi];
+    const srcPath = path.join(SRC_DIR, file);
+    console.log(`\nProcessing ${file}...`);
 
     const raw = fs.readFileSync(srcPath);
     const srcPng = PNG.sync.read(raw);
-    const { width: srcW, height: srcH } = srcPng;
+    const { width: srcW, height: srcH, data } = srcPng;
 
     const frameW = Math.floor(srcW / SRC_COLS);
     const frameH = Math.floor(srcH / SRC_ROWS);
     console.log(`  Source: ${srcW}×${srcH}, frame: ${frameW}×${frameH}`);
 
-    // Remove checker background in-place
-    removeBackground(srcPng);
+    // Check if image already has real transparency (corner alpha = 0)
+    const cornerAlpha = data[3];
+    if (cornerAlpha === 0) {
+      console.log('  Already transparent — skipping background removal');
+    } else {
+      removeBackground(srcPng);
+    }
 
     // Copy each frame into the atlas (resized to OUT_FRAME×OUT_FRAME)
     for (let row = 0; row < SRC_ROWS; row++) {
@@ -215,7 +227,7 @@ async function main() {
   console.log(`\n✓ Atlas written: ${OUT} (${ATLAS_W}×${ATLAS_H})`);
   console.log(`  ${CHARACTERS.length} characters × ${OUT_ROWS} rows × ${OUT_FRAME}px = ${ATLAS_H}px tall`);
   console.log('\nCharacter variants:');
-  CHARACTERS.forEach((n, i) => console.log(`  ${i}: ${n} (atlas rows ${i * OUT_ROWS}–${i * OUT_ROWS + OUT_ROWS - 1})`));
+  CHARACTERS.forEach(({ name }, i) => console.log(`  ${i}: ${name} (atlas rows ${i * OUT_ROWS}–${i * OUT_ROWS + OUT_ROWS - 1})`));
 }
 
 main().catch(err => { console.error(err); process.exit(1); });
