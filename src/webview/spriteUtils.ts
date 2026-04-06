@@ -14,8 +14,8 @@ export interface SpriteFrame {
 //   3: jump (jumping, 8f)    4: attack1 (working, 4f)              5: attack2 (sprinting, 6f)
 //   6: climb (navigating,4f) 7: push (needs-input, 6f)             8: throw (deploying, 4f)
 //   9: hurt (shocked, 4f)   10: death/sleep (sleeping, 8f)
-const FRAME_WIDTH = 32;
-const FRAME_HEIGHT = 32;
+const FRAME_WIDTH = 64;
+const FRAME_HEIGHT = 64;
 
 // Max frame count across all rows — used by entering/exiting modes
 const FRAME_COUNT = 8;
