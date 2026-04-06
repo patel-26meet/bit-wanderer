@@ -34,10 +34,17 @@ export class Character {
   private static readonly ENTER_EXIT_SPEED = 200; // pixels per second (walk-in/walk-out)
 
   private static readonly STATE_SPEED_MULT: Record<CharacterState, number> = {
-    'idle': 0.4,
-    'thinking': 3.5,
-    'needs-input': 0.0,
-    'celebrating': 2.5,
+    'idle':         0.4,
+    'thinking':     3.5,
+    'needs-input':  0.0,
+    'celebrating':  2.5,
+    'jumping':      3.0,
+    'working':      2.0,
+    'sprinting':    4.0,
+    'navigating':   1.5,
+    'deploying':    2.0,
+    'shocked':      0.2,
+    'sleeping':     0.0,
   };
 
   constructor(

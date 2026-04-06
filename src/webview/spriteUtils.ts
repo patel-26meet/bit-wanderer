@@ -7,35 +7,51 @@ export interface SpriteFrame {
   sh: number; // source height
 }
 
-// Sprite sheet layout: 192x288 atlas — 6 columns x 9 rows, each frame 32x32
-// 3 characters (Pink, Owlet, Dude), each with 3 animation rows (walk, idle, run)
-// Row 0/3/6: walk (thinking) — 6 frames
-// Row 1/4/7: idle/needs-input — 4 frames (cols 4-5 transparent)
-// Row 2/5/8: run/celebrate — 6 frames
+// Sprite sheet layout: 256x1760 atlas — 8 columns x 55 rows, each frame 32x32
+// 5 characters (dog, wizard, blob, pc, red-b), each with 11 animation rows
+// Row layout per character block:
+//   0: walk (thinking, 6f)   1: idle (idle/needs-input proxy, 4f)  2: run (celebrating, 6f)
+//   3: jump (jumping, 8f)    4: attack1 (working, 4f)              5: attack2 (sprinting, 6f)
+//   6: climb (navigating,4f) 7: push (needs-input, 6f)             8: throw (deploying, 4f)
+//   9: hurt (shocked, 4f)   10: death/sleep (sleeping, 8f)
 const FRAME_WIDTH = 32;
 const FRAME_HEIGHT = 32;
 
 // Max frame count across all rows — used by entering/exiting modes
-const FRAME_COUNT = 6;
+const FRAME_COUNT = 8;
 
-// Rows within a single character block (variant offset applied separately)
+// Row index within a single character block (11 rows per variant)
 export const STATE_ROW: Record<CharacterState, number> = {
-  idle:          1,
-  thinking:      0,  // walk row
-  'needs-input': 1,  // idle row (stationary)
-  celebrating:   2,  // run row
+  thinking:   0,
+  idle:       1,
+  celebrating:2,
+  jumping:    3,
+  working:    4,
+  sprinting:  5,
+  navigating: 6,
+  'needs-input': 7,
+  deploying:  8,
+  shocked:    9,
+  sleeping:   10,
 };
 
 export const STATE_FRAME_COUNT: Record<CharacterState, number> = {
-  idle:          4,
   thinking:      6,
-  'needs-input': 4,
+  idle:          4,
   celebrating:   6,
+  jumping:       8,
+  working:       4,
+  sprinting:     6,
+  navigating:    4,
+  'needs-input': 6,
+  deploying:     4,
+  shocked:       4,
+  sleeping:      8,
 };
 
-// 3 character variants: 0 = Pink Monster, 1 = Owlet Monster, 2 = Dude Monster
-export const VARIANT_COUNT = 3;
-export const ROWS_PER_VARIANT = 3;
+// 5 character variants: 0=dog, 1=wizard, 2=blob, 3=pc, 4=red-b
+export const VARIANT_COUNT = 5;
+export const ROWS_PER_VARIANT = 11;
 
 export function getFrame(frameIndex: number, state?: CharacterState, variant?: number): SpriteFrame {
   const stateRow = state ? STATE_ROW[state] : 0;

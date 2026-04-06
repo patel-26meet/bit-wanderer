@@ -1,6 +1,17 @@
 import type { HookEvent } from './hooks/HookServer';
 
-export type CharacterState = 'idle' | 'thinking' | 'needs-input' | 'celebrating';
+export type CharacterState =
+  | 'idle'        // row 1: subtle idle movement, wandering normally
+  | 'thinking'    // row 0: walk — Claude is streaming a response
+  | 'needs-input' // row 7: push — waiting/blocked for user input
+  | 'celebrating' // row 2: run — quick task completion
+  | 'jumping'     // row 3: jump — milestone / big win
+  | 'working'     // row 4: attack1 — actively running tool calls
+  | 'sprinting'   // row 5: attack2 — rapid multi-tool execution
+  | 'navigating'  // row 6: climb — file opened / editor scroll
+  | 'deploying'   // row 8: throw — terminal command running
+  | 'shocked'     // row 9: hurt — error / test failure
+  | 'sleeping';   // row 10: death — idle for 5+ minutes
 
 // Extension Host -> Webview
 export type HostToWebviewMessage =
