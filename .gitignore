@@ -1,9 +1,19 @@
-# GSD planning docs (local only)
-.planning/
-
 # Build output
 dist/
 out/
 
 # Dependencies
 node_modules/
+
+# Raw art sources (downloads, experiments, recordings)
+assets/raw/
+
+# Local-only planning docs & AI tooling
+.agents/
+.claude/
+.planning/
+.vscode/
+skills-lock.json
+
+# OS
+.DS_Store

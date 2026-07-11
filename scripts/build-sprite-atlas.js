@@ -4,7 +4,7 @@
  *
  * Builds media/sprite.png — a 256×1760 sprite atlas combining all character sheets.
  *
- * Source sprites (media/sprite-animations/sprite-animations-v3/):
+ * Source sprites (assets/sprites/):
  *   dog.png, wizard.png, blob.png, pc.png, red-b.png
  *   Each: 1760×2432, 8 cols × 11 rows, each frame ~220×221px
  *
@@ -30,7 +30,7 @@ const fs = require('fs');
 const path = require('path');
 const { PNG } = require('pngjs');
 
-const SRC_DIR = path.join(__dirname, '..', 'media', 'sprite-animations', 'sprite-animations-v3');
+const SRC_DIR = path.join(__dirname, '..', 'assets', 'sprites');
 const OUT     = path.join(__dirname, '..', 'media', 'sprite.png');
 
 // Map character name → filename (override when a better version exists)
